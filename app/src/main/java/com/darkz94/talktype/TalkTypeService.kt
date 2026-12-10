@@ -280,7 +280,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             return
         }
 
-        val existing = if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) "" else node.text?.toString() ?: ""
+        val existing = currentText(node)
         var start = node.textSelectionStart
         var end = node.textSelectionEnd
         if (start < 0 || end < 0 || start > existing.length || end > existing.length) {
@@ -314,6 +314,23 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         }
     }
 
+    /**
+     * The text already typed in the box. Apps like WhatsApp report their grey placeholder
+     * ("Message") as if it were real text, so we detect and ignore that.
+     */
+    private fun currentText(node: AccessibilityNodeInfo): String {
+        val text = node.text?.toString() ?: return ""
+        if (text.isBlank()) return ""
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (node.isShowingHintText) return ""
+            val hint = node.hintText?.toString()
+            if (!hint.isNullOrBlank() && text.trim() == hint.trim()) return ""
+        }
+        val cursorAtStart = node.textSelectionStart <= 0 && node.textSelectionEnd <= 0
+        if (cursorAtStart && text.trim().lowercase() in PLACEHOLDERS) return ""
+        return text
+    }
+
     private fun copyToClipboard(text: String) {
         getSystemService(ClipboardManager::class.java)
             ?.setPrimaryClip(ClipData.newPlainText("TalkType", text))
@@ -321,5 +338,14 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private val PLACEHOLDERS = setOf(
+            "message", "type a message", "type a message…", "type a message...", "write a message",
+            "write a message…", "write a message...", "text message", "send a message", "aa",
+            "message…", "message...", "reply", "write a reply", "add a comment", "add a comment…",
+            "search", "chat", "imessage", "rcs message", "sms",
+        )
     }
 }

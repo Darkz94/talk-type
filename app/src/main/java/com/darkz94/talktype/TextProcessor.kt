@@ -43,6 +43,8 @@ class TextProcessor(context: Context) {
 
     private fun stripWrapping(s: String): String {
         var t = s.trim()
+        // Drop a stray label like "Message:" or "Final message:" if the AI adds one.
+        t = t.replace(Regex("^(final\\s+)?message\\s*:\\s*", RegexOption.IGNORE_CASE), "")
         if (t.length >= 2 && t.first() == '"' && t.last() == '"') t = t.substring(1, t.length - 1).trim()
         return t
     }

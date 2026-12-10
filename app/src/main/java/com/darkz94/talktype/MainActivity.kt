@@ -137,6 +137,7 @@ fun SettingsScreen(
     var translateTo by remember { mutableStateOf(prefs.translateTo) }
     var speechLang by remember { mutableStateOf(prefs.speechLanguage) }
     var preferOffline by remember { mutableStateOf(prefs.preferOffline) }
+    var muteBeeps by remember { mutableStateOf(prefs.muteBeeps) }
     var aiStatus by remember { mutableStateOf("") }
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
@@ -275,6 +276,11 @@ fun SettingsScreen(
                     "Works without internet if your phone has the offline speech pack",
                     preferOffline,
                 ) { preferOffline = it; prefs.preferOffline = it }
+                SwitchRow(
+                    "Silence beeps while recording",
+                    "Mutes media and notification sounds until you tap stop",
+                    muteBeeps,
+                ) { muteBeeps = it; prefs.muteBeeps = it }
             }
 
             // ----- Try it -----

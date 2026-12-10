@@ -90,6 +90,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("prefer_offline", false)
         set(v) = sp.edit().putBoolean("prefer_offline", v).apply()
 
+    var muteBeeps: Boolean
+        get() = sp.getBoolean("mute_beeps", true)
+        set(v) = sp.edit().putBoolean("mute_beeps", v).apply()
+
     var bubbleX: Int
         get() = sp.getInt("bubble_x", -1)
         set(v) = sp.edit().putInt("bubble_x", v).apply()
