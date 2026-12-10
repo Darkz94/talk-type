@@ -139,6 +139,7 @@ fun SettingsScreen(
     var speechLang by remember { mutableStateOf(prefs.speechLanguage) }
     var preferOffline by remember { mutableStateOf(prefs.preferOffline) }
     var muteBeeps by remember { mutableStateOf(prefs.muteBeeps) }
+    var engine by remember { mutableStateOf(prefs.engine) }
     var aiStatus by remember { mutableStateOf("") }
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
@@ -317,6 +318,30 @@ fun SettingsScreen(
 
             // ----- Speech -----
             Section("Speech") {
+                Text("Who listens to you", style = MaterialTheme.typography.bodyLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = engine == Prefs.ENGINE_GEMINI,
+                        onClick = { engine = Prefs.ENGINE_GEMINI; prefs.engine = Prefs.ENGINE_GEMINI },
+                        label = { Text("Gemini (best)") },
+                    )
+                    FilterChip(
+                        selected = engine == Prefs.ENGINE_PHONE,
+                        onClick = { engine = Prefs.ENGINE_PHONE; prefs.engine = Prefs.ENGINE_PHONE },
+                        label = { Text("Phone (offline)") },
+                    )
+                }
+                Hint(
+                    if (engine == Prefs.ENGINE_GEMINI) {
+                        if (aiEnabled && apiKey.isNotBlank()) {
+                            "Records everything you say with no beeps or cut-offs, then Gemini writes it up with proper grammar. Needs internet."
+                        } else {
+                            "Needs AI rewrite on and a Gemini key (see above). Until then the phone's speech is used."
+                        }
+                    } else {
+                        "Android's built-in recogniser. Works offline but can miss words and restarts on pauses. The settings below only apply to this option."
+                    }
+                )
                 OutlinedTextField(
                     value = speechLang,
                     onValueChange = { speechLang = it; prefs.speechLanguage = it },

@@ -47,6 +47,10 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private var target: AccessibilityNodeInfo? = null
     private var state = BubbleView.State.IDLE
 
+    // Gemini listening mode
+    private var recorder: AudioRecorder? = null
+    private var pendingAudio: ByteArray? = null
+
     private val checkFocus = Runnable { updateFromFocus() }
 
     override fun onServiceConnected() {
@@ -66,6 +70,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     override fun onDestroy() {
         if (::speech.isInitialized) speech.cancel()
+        recorder?.cancel()
         hideBubble()
         scope.cancel()
         super.onDestroy()
@@ -145,6 +150,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         var startX = 0
         var startY = 0
         var dragging = false
+        var downAt = 0L
 
         view.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
@@ -152,6 +158,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                     downX = ev.rawX; downY = ev.rawY
                     startX = lp.x; startY = lp.y
                     dragging = false
+                    downAt = ev.eventTime
                 }
 
                 MotionEvent.ACTION_MOVE -> {
@@ -172,6 +179,8 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                     if (dragging) {
                         prefs.bubbleX = lp.x
                         prefs.bubbleY = lp.y
+                    } else if (ev.eventTime - downAt > 600) {
+                        onBubbleLongPress()
                     } else {
                         onBubbleTap()
                     }
@@ -217,9 +226,21 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             BubbleView.State.IDLE -> startRecording()
             BubbleView.State.RECORDING -> {
                 buzz()
-                speech.stop()
+                if (recorder != null) finishGeminiRecording() else speech.stop()
             }
             BubbleView.State.PROCESSING -> Unit
+            BubbleView.State.RETRY -> pendingAudio?.let { sendAudio(it) } ?: backToIdle()
+        }
+    }
+
+    private fun onBubbleLongPress() {
+        if (state == BubbleView.State.RETRY) {
+            pendingAudio = null
+            buzz()
+            toast("Recording discarded")
+            backToIdle()
+        } else {
+            onBubbleTap()
         }
     }
 
@@ -235,7 +256,59 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         findFocusedEditable()?.let { target = it }
         buzz()
         setState(BubbleView.State.RECORDING)
+        if (prefs.useGeminiAudio) {
+            val rec = AudioRecorder(
+                onLevel = { bubble?.level = it },
+                onMaxReached = {
+                    if (state == BubbleView.State.RECORDING && recorder != null) {
+                        toast("5 minute limit reached – sending")
+                        finishGeminiRecording()
+                    }
+                },
+            )
+            if (rec.start()) {
+                recorder = rec
+                return
+            }
+            toast("Couldn't open the mic for Gemini – using phone speech instead")
+        }
         speech.start()
+    }
+
+    // ---------- Gemini listening ----------
+
+    private fun finishGeminiRecording() {
+        val rec = recorder ?: return
+        recorder = null
+        val wav = rec.stop()
+        if (rec.peak == 0) {
+            toast("The mic was silenced by Android. Switch Speech to 'Phone' in TalkType.")
+            backToIdle()
+            return
+        }
+        if (wav.size < 44 + AudioRecorder.RATE * 2 / 2) { // under half a second
+            toast("Didn't catch that")
+            backToIdle()
+            return
+        }
+        sendAudio(wav)
+    }
+
+    private fun sendAudio(wav: ByteArray) {
+        setState(BubbleView.State.PROCESSING)
+        scope.launch {
+            try {
+                val text = TextProcessor(this@TalkTypeService).processAudio(wav)
+                pendingAudio = null
+                if (text.isBlank()) toast("Didn't hear any speech") else insertText(text)
+                backToIdle()
+            } catch (e: Exception) {
+                // Keep the recording so nothing is lost: tap to retry, hold to discard.
+                pendingAudio = wav
+                setState(BubbleView.State.RETRY)
+                toast("Couldn't send (${e.message}). Tap the bubble to retry, hold to discard.")
+            }
+        }
     }
 
     // ---------- Speech callbacks ----------

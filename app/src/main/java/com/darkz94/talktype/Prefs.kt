@@ -90,6 +90,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("prefer_offline", false)
         set(v) = sp.edit().putBoolean("prefer_offline", v).apply()
 
+    /** "gemini" = record audio and let Gemini transcribe (best). "phone" = Android's recogniser (offline-capable). */
+    var engine: String
+        get() = sp.getString("engine", ENGINE_GEMINI) ?: ENGINE_GEMINI
+        set(v) = sp.edit().putString("engine", v).apply()
+
+    /** Gemini listening is used only when it's selected, AI is on and a key is set. */
+    val useGeminiAudio: Boolean
+        get() = engine == ENGINE_GEMINI && aiEnabled && apiKey.isNotBlank()
+
     var muteBeeps: Boolean
         get() = sp.getBoolean("mute_beeps", true)
         set(v) = sp.edit().putBoolean("mute_beeps", v).apply()
@@ -104,5 +113,7 @@ class Prefs(context: Context) {
 
     companion object {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+        const val ENGINE_GEMINI = "gemini"
+        const val ENGINE_PHONE = "phone"
     }
 }

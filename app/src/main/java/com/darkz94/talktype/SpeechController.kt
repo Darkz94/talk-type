@@ -181,6 +181,8 @@ class SpeechController(private val context: Context, private val listener: Liste
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
             if (Build.VERSION.SDK_INT >= 33) {
+                // Ask the recogniser to add punctuation and capitals itself.
+                putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
                 // One long session (up to 10 min) that only ends when we call stopListening().
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10 * 60 * 1000L)
                 putExtra(

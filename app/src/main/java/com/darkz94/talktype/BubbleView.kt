@@ -9,11 +9,11 @@ import android.graphics.RectF
 import android.view.View
 import kotlin.math.min
 
-/** The floating mic bubble. Purple = ready, red = recording, amber = working on it. */
+/** The floating mic bubble. Purple = ready, red = recording, amber = working, orange = tap to retry. */
 @SuppressLint("ViewConstructor")
 class BubbleView(context: Context) : View(context) {
 
-    enum class State { IDLE, RECORDING, PROCESSING }
+    enum class State { IDLE, RECORDING, PROCESSING, RETRY }
 
     var state: State = State.IDLE
         set(value) {
@@ -76,6 +76,7 @@ class BubbleView(context: Context) : View(context) {
             State.IDLE -> 0xFF6C4CE0.toInt()
             State.RECORDING -> 0xFFE53935.toInt()
             State.PROCESSING -> 0xFFF59E0B.toInt()
+            State.RETRY -> 0xFFEA580C.toInt()
         }
 
         if (state == State.RECORDING) {
@@ -95,6 +96,22 @@ class BubbleView(context: Context) : View(context) {
                 canvas.drawCircle(cx + (i - 1) * r * 0.36f, cy, dotR, white)
             }
             white.alpha = 255
+            return
+        }
+
+        if (state == State.RETRY) {
+            // Circular "retry" arrow
+            whiteStroke.strokeWidth = r * 0.12f
+            val a = r * 0.42f
+            rect.set(cx - a, cy - a, cx + a, cy + a)
+            canvas.drawArc(rect, -60f, 290f, false, whiteStroke)
+            // Arrow head at the end of the arc (pointing clockwise, top-right)
+            val ang = Math.toRadians(-60.0)
+            val ex = cx + a * Math.cos(ang).toFloat()
+            val ey = cy + a * Math.sin(ang).toFloat()
+            val h = r * 0.22f
+            canvas.drawLine(ex, ey, ex - h, ey - h * 0.15f, whiteStroke)
+            canvas.drawLine(ex, ey, ex + h * 0.15f, ey + h, whiteStroke)
             return
         }
 

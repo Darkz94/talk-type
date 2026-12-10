@@ -18,14 +18,39 @@ class TextProcessor(context: Context) {
 
         if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
             try {
-                val out = GeminiClient.generate(prefs.apiKey, prefs.model, systemPrompt(tone, emojis, target), raw)
-                return@withContext Result(stripWrapping(out), null)
+                val out = stripWrapping(GeminiClient.generate(prefs.apiKey, prefs.model, systemPrompt(tone, emojis, target), raw))
+                if (out.isBlank()) throw GeminiClient.GeminiException("empty response")
+                return@withContext Result(out, null)
             } catch (e: Exception) {
                 val fallback = offline(raw, tone, emojis, target)
                 return@withContext Result(fallback, "Offline mode: ${e.message ?: "AI unavailable"}")
             }
         }
         Result(offline(raw, tone, emojis, target), null)
+    }
+
+    /**
+     * Gemini listens to the recording itself, then writes the message in one go.
+     * Retries twice on network hiccups. Returns "" if there was no speech. Throws if it can't be done.
+     */
+    suspend fun processAudio(wav: ByteArray): String = withContext(Dispatchers.IO) {
+        val system = systemPrompt(prefs.tone, prefs.emojis, Languages.byCode(prefs.translateTo)) + AUDIO_RULES
+        var last: Exception? = null
+        repeat(3) { attempt ->
+            try {
+                val out = stripWrapping(
+                    GeminiClient.generateFromAudio(prefs.apiKey, prefs.model, system, AUDIO_INSTRUCTION, wav)
+                )
+                return@withContext if (out.equals(NO_SPEECH, ignoreCase = true)) "" else out
+            } catch (e: GeminiClient.GeminiException) {
+                last = e
+                if (!e.retryable) throw e
+            } catch (e: Exception) {
+                last = e
+            }
+            if (attempt < 2) kotlinx.coroutines.delay(1500L * (attempt + 1))
+        }
+        throw last ?: Exception("AI unavailable")
     }
 
     private suspend fun offline(raw: String, tone: Tone, emojis: Boolean, target: TranslateTarget): String {
@@ -50,6 +75,18 @@ class TextProcessor(context: Context) {
     }
 
     companion object {
+        private const val NO_SPEECH = "[no speech]"
+        private const val AUDIO_INSTRUCTION =
+            "Transcribe this recording carefully and turn it into the final chat message, following the rules."
+        private val AUDIO_RULES = """
+
+            Audio input:
+            - The message is an audio recording. Listen to all of it; do not skip anything the speaker says.
+            - The speaker has a South African accent and may use Afrikaans or local slang words. Spell them correctly.
+            - Use proper grammar, punctuation and capitalisation (adjusted to the tone).
+            - If the recording has no speech at all, reply with exactly: $NO_SPEECH
+        """.trimIndent()
+
         fun systemPrompt(tone: Tone, emojis: Boolean, target: TranslateTarget): String = buildString {
             appendLine("You turn dictated speech into a ready-to-send chat message.")
             appendLine("Rules:")
