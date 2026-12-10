@@ -334,8 +334,13 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                         tp.processWhisper(wav, context, pkg)
                     } catch (e: Exception) {
                         // Whisper down or limit hit: let Gemini listen instead, if it can.
-                        if (!prefs.canGeminiAudio) throw e
-                        TextProcessor.Result(tp.processAudio(wav, context, pkg), "Whisper unavailable (${e.message}), used Gemini")
+                        if (!prefs.canGeminiAudio) throw Exception("Whisper: ${e.message}")
+                        val viaGemini = try {
+                            tp.processAudio(wav, context, pkg)
+                        } catch (g: Exception) {
+                            throw Exception("Whisper: ${e.message} | Gemini: ${g.message}")
+                        }
+                        TextProcessor.Result(viaGemini, "Whisper unavailable (${e.message}), used Gemini")
                     }
                 } else {
                     TextProcessor.Result(tp.processAudio(wav, context, pkg), null)
@@ -348,7 +353,9 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                 // Keep the recording so nothing is lost: tap to retry, hold to discard.
                 pendingAudio = wav
                 setState(BubbleView.State.RETRY)
-                toast("Couldn't send (${e.message}). Tap the bubble to retry, hold to discard.")
+                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                prefs.lastError = "$time – ${e.message}"
+                toast("Couldn't send: ${e.message}\nTap the bubble to retry, hold to discard.", long = true)
             }
         }
     }
@@ -453,8 +460,8 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             ?.setPrimaryClip(ClipData.newPlainText("TalkType", text))
     }
 
-    private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    private fun toast(msg: String, long: Boolean = false) {
+        Toast.makeText(this, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
     }
 
     companion object {

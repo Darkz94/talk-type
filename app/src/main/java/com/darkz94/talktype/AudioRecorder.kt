@@ -130,7 +130,7 @@ class AudioRecorder(
         thread?.join(2000)
         thread = null
         val data = synchronized(pcm) { pcm.toByteArray() }
-        return wav(data)
+        return wavOf(data)
     }
 
     fun cancel() {
@@ -140,7 +140,7 @@ class AudioRecorder(
         synchronized(pcm) { pcm.reset() }
     }
 
-    private fun wav(pcmData: ByteArray): ByteArray {
+    fun wavOf(pcmData: ByteArray): ByteArray {
         val out = ByteArrayOutputStream(pcmData.size + 44)
         fun int(v: Int) { out.write(v and 0xff); out.write((v shr 8) and 0xff); out.write((v shr 16) and 0xff); out.write((v shr 24) and 0xff) }
         fun short(v: Int) { out.write(v and 0xff); out.write((v shr 8) and 0xff) }

@@ -167,6 +167,8 @@ fun SettingsScreen(
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
 
+    var keyCheck by remember { mutableStateOf("") }
+    var lastError by remember { mutableStateOf(prefs.lastError) }
     var update by remember { mutableStateOf<Updater.UpdateInfo?>(null) }
     var updateStatus by remember { mutableStateOf("") }
     var updating by remember { mutableStateOf(false) }
@@ -493,6 +495,24 @@ fun SettingsScreen(
             }
 
             // ----- About -----
+            // ----- Troubleshooting -----
+            Section("Troubleshooting") {
+                if (lastError.isNotEmpty()) {
+                    Text("Last problem: $lastError", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { prefs.lastError = ""; lastError = "" }) { Text("Clear") }
+                } else {
+                    Hint("No problems recorded.")
+                }
+                Button(onClick = {
+                    keyCheck = "Checking…"
+                    scope.launch {
+                        keyCheck = checkKeys(prefs)
+                        lastError = prefs.lastError
+                    }
+                }) { Text("Check my keys") }
+                if (keyCheck.isNotEmpty()) Text(keyCheck, style = MaterialTheme.typography.bodyMedium)
+            }
+
             Section("About") {
                 Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
                 OutlinedButton(onClick = { checkForUpdates(manual = true) }, enabled = !updating) {
@@ -547,4 +567,37 @@ private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChan
 @Composable
 private fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Tests each key with a tiny request and explains the result in plain words. */
+private suspend fun checkKeys(prefs: Prefs): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val lines = mutableListOf<String>()
+    if (prefs.apiKey.isBlank()) {
+        lines += "Gemini: no key entered"
+    } else {
+        lines += try {
+            GeminiClient.generate(prefs.apiKey, prefs.model, "Reply with the single word OK.", "Test")
+            "Gemini: ✅ working (model ${prefs.model})"
+        } catch (e: Exception) {
+            "Gemini: ❌ ${e.message}"
+        }
+    }
+    if (prefs.groqKey.isBlank()) {
+        lines += "Whisper (Groq): no key entered"
+    } else {
+        lines += try {
+            val silence = AudioRecorder({}, {}).wavOf(ByteArray(AudioRecorder.RATE * 2)) // 1 second
+            GroqClient.transcribe(prefs.groqKey, silence, "", "en")
+            "Whisper (Groq): ✅ working"
+        } catch (e: Exception) {
+            "Whisper (Groq): ❌ ${e.message}"
+        }
+    }
+    val engine = when (prefs.effectiveEngine) {
+        Prefs.ENGINE_WHISPER -> "Whisper + Gemini"
+        Prefs.ENGINE_GEMINI -> "Gemini"
+        else -> "Phone (offline)"
+    }
+    lines += "Listening with: $engine"
+    lines.joinToString("\n")
 }

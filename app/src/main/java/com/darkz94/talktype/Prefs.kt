@@ -170,6 +170,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("mute_beeps", true)
         set(v) = sp.edit().putBoolean("mute_beeps", v).apply()
 
+    /** The last thing that went wrong, shown in the app so it isn't missed. */
+    var lastError: String
+        get() = sp.getString("last_error", "") ?: ""
+        set(v) = sp.edit().putString("last_error", v).apply()
+
     var bubbleX: Int
         get() = sp.getInt("bubble_x", -1)
         set(v) = sp.edit().putInt("bubble_x", v).apply()

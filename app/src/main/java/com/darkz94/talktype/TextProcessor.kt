@@ -152,7 +152,7 @@ class TextProcessor(context: Context) {
             if (words.isNotEmpty()) sb.append(words.joinToString(", ")).append(". ")
             val hint = ScreenContext.shortHint(context, 300).replace('\n', ' ')
             if (hint.isNotBlank()) sb.append(hint)
-            return sb.toString().take(800)
+            return sb.toString().take(400)
         }
 
         private fun StringBuilder.appendEmojiRules(tone: Tone, e: EmojiSettings, hasContext: Boolean) {
