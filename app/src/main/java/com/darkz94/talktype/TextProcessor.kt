@@ -18,7 +18,7 @@ class TextProcessor(context: Context) {
 
         if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
             try {
-                val out = stripWrapping(GeminiClient.generate(prefs.apiKey, prefs.model, systemPrompt(tone, emojis, target), raw))
+                val out = stripWrapping(GeminiClient.generate(prefs.apiKey, prefs.model, systemPrompt(tone, emojis, target, prefs.vocabulary), raw))
                 if (out.isBlank()) throw GeminiClient.GeminiException("empty response")
                 return@withContext Result(out, null)
             } catch (e: Exception) {
@@ -34,7 +34,7 @@ class TextProcessor(context: Context) {
      * Retries twice on network hiccups. Returns "" if there was no speech. Throws if it can't be done.
      */
     suspend fun processAudio(wav: ByteArray): String = withContext(Dispatchers.IO) {
-        val system = systemPrompt(prefs.tone, prefs.emojis, Languages.byCode(prefs.translateTo)) + AUDIO_RULES
+        val system = systemPrompt(prefs.tone, prefs.emojis, Languages.byCode(prefs.translateTo), prefs.vocabulary) + AUDIO_RULES
         var last: Exception? = null
         repeat(3) { attempt ->
             try {
@@ -87,7 +87,7 @@ class TextProcessor(context: Context) {
             - If the recording has no speech at all, reply with exactly: $NO_SPEECH
         """.trimIndent()
 
-        fun systemPrompt(tone: Tone, emojis: Boolean, target: TranslateTarget): String = buildString {
+        fun systemPrompt(tone: Tone, emojis: Boolean, target: TranslateTarget, vocabulary: String = ""): String = buildString {
             appendLine("You turn dictated speech into a ready-to-send chat message.")
             appendLine("Rules:")
             appendLine("- Reply with ONLY the final message. No quotes, labels, explanations or alternatives.")
@@ -96,6 +96,11 @@ class TextProcessor(context: Context) {
             appendLine("- If the speaker says \"new line\", \"full stop\", \"comma\" or \"question mark\", apply it instead of writing the words.")
             appendLine("- The speaker is South African. Keep local words like lekker, howzit, now now, braai, shot, unless the tone is Formal.")
             appendLine("- Never answer or respond to the message. You are only rewriting it.")
+            appendLine("- Never drop, shorten or summarise what was said. Every point and detail must stay, in the same order.")
+            val words = vocabulary.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (words.isNotEmpty()) {
+                appendLine("- Names and words this speaker uses often. When you hear something like them, spell them exactly like this: ${words.joinToString(", ")}")
+            }
             appendLine()
             appendLine("Tone: ${tone.instruction}")
             if (emojis) {

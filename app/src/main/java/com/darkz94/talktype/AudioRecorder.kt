@@ -1,7 +1,10 @@
 package com.darkz94.talktype
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
@@ -15,7 +18,12 @@ import kotlin.math.sqrt
  * Records the mic continuously (no pauses, no restarts, no beeps) until [stop].
  * Produces a 16 kHz mono WAV, which is what Gemini gets to transcribe.
  */
-class AudioRecorder(private val onLevel: (Float) -> Unit, private val onMaxReached: () -> Unit) {
+class AudioRecorder(
+    private val onLevel: (Float) -> Unit,
+    private val onMaxReached: () -> Unit,
+    private val preferredDevice: AudioDeviceInfo? = null,
+    private val noiseReduction: Boolean = true,
+) {
 
     companion object {
         const val RATE = 16_000
@@ -36,7 +44,9 @@ class AudioRecorder(private val onLevel: (Float) -> Unit, private val onMaxReach
         if (minBuf <= 0) return false
         val rec = try {
             AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                // Earphone mics route best through the "communication" source.
+                if (preferredDevice != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                else MediaRecorder.AudioSource.VOICE_RECOGNITION,
                 RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
@@ -48,6 +58,15 @@ class AudioRecorder(private val onLevel: (Float) -> Unit, private val onMaxReach
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
             rec.release()
             return false
+        }
+        preferredDevice?.let { rec.setPreferredDevice(it) }
+        val effects = mutableListOf<android.media.audiofx.AudioEffect>()
+        if (noiseReduction) {
+            try {
+                if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.let { it.enabled = true; effects += it }
+                if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.let { it.enabled = true; effects += it }
+            } catch (_: Exception) {
+            }
         }
         try {
             rec.startRecording()
@@ -99,6 +118,7 @@ class AudioRecorder(private val onLevel: (Float) -> Unit, private val onMaxReach
                 rec.stop()
             } catch (_: Exception) {
             }
+            effects.forEach { try { it.release() } catch (_: Exception) {} }
             rec.release()
         }.also { it.start() }
         return true

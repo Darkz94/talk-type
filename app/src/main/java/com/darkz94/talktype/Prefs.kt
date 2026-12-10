@@ -99,6 +99,19 @@ class Prefs(context: Context) {
     val useGeminiAudio: Boolean
         get() = engine == ENGINE_GEMINI && aiEnabled && apiKey.isNotBlank()
 
+    var useEarphoneMic: Boolean
+        get() = sp.getBoolean("earphone_mic", true)
+        set(v) = sp.edit().putBoolean("earphone_mic", v).apply()
+
+    var noiseReduction: Boolean
+        get() = sp.getBoolean("noise_reduction", true)
+        set(v) = sp.edit().putBoolean("noise_reduction", v).apply()
+
+    /** Names and words the speaker uses a lot, one per line or comma-separated. */
+    var vocabulary: String
+        get() = sp.getString("vocabulary", "") ?: ""
+        set(v) = sp.edit().putString("vocabulary", v).apply()
+
     var muteBeeps: Boolean
         get() = sp.getBoolean("mute_beeps", true)
         set(v) = sp.edit().putBoolean("mute_beeps", v).apply()
@@ -115,5 +128,6 @@ class Prefs(context: Context) {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val ENGINE_GEMINI = "gemini"
         const val ENGINE_PHONE = "phone"
+        const val MODEL_ACCURATE = "gemini-3.5-flash"
     }
 }

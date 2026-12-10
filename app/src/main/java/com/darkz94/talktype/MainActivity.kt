@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -60,9 +61,13 @@ class MainActivity : ComponentActivity() {
 
     private var micGranted by mutableStateOf(false)
     private var serviceOn by mutableStateOf(false)
+    private var btGranted by mutableStateOf(true)
 
     private val micLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+
+    private val btLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { btGranted = it }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +79,10 @@ class MainActivity : ComponentActivity() {
                     prefs = prefs,
                     micGranted = micGranted,
                     serviceOn = serviceOn,
+                    btGranted = btGranted,
+                    onGrantBt = {
+                        if (Build.VERSION.SDK_INT >= 31) btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    },
                     onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenAccessibility = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -93,6 +102,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         serviceOn = isServiceEnabled()
+        btGranted = Build.VERSION.SDK_INT < 31 ||
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun isServiceEnabled(): Boolean {
@@ -120,6 +131,8 @@ fun SettingsScreen(
     prefs: Prefs,
     micGranted: Boolean,
     serviceOn: Boolean,
+    btGranted: Boolean,
+    onGrantBt: () -> Unit,
     onGrantMic: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -140,6 +153,9 @@ fun SettingsScreen(
     var preferOffline by remember { mutableStateOf(prefs.preferOffline) }
     var muteBeeps by remember { mutableStateOf(prefs.muteBeeps) }
     var engine by remember { mutableStateOf(prefs.engine) }
+    var earphoneMic by remember { mutableStateOf(prefs.useEarphoneMic) }
+    var noiseReduction by remember { mutableStateOf(prefs.noiseReduction) }
+    var vocabulary by remember { mutableStateOf(prefs.vocabulary) }
     var aiStatus by remember { mutableStateOf("") }
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
@@ -215,6 +231,7 @@ fun SettingsScreen(
             Section("Setup") {
                 StatusRow("Microphone", micGranted, "Allow", onGrantMic)
                 StatusRow("Overlay service", serviceOn, "Turn on", onOpenAccessibility)
+                StatusRow("Bluetooth earphones", btGranted, "Allow", onGrantBt)
                 if (!serviceOn) {
                     Hint(
                         "In Accessibility, open TalkType (it may be under 'Installed apps' or 'Downloaded apps') and switch it on. " +
@@ -296,6 +313,19 @@ fun SettingsScreen(
                 TextButton(onClick = { onOpenUrl("https://aistudio.google.com/apikey") }) {
                     Text("Get a free key at Google AI Studio")
                 }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = model == Prefs.DEFAULT_MODEL,
+                        onClick = { model = Prefs.DEFAULT_MODEL; prefs.model = Prefs.DEFAULT_MODEL },
+                        label = { Text("Flash-Lite (fast)") },
+                    )
+                    FilterChip(
+                        selected = model == Prefs.MODEL_ACCURATE,
+                        onClick = { model = Prefs.MODEL_ACCURATE; prefs.model = Prefs.MODEL_ACCURATE },
+                        label = { Text("Flash (more accurate)") },
+                    )
+                }
+                Hint("Flash is smarter but has a lower free daily limit. If it says the limit is reached, switch back.")
                 OutlinedTextField(
                     value = model,
                     onValueChange = { model = it; prefs.model = it },
@@ -342,6 +372,16 @@ fun SettingsScreen(
                         "Android's built-in recogniser. Works offline but can miss words and restarts on pauses. The settings below only apply to this option."
                     }
                 )
+                SwitchRow(
+                    "Use earphone mic",
+                    "Records from your Bluetooth earphones/EarPods when they're connected",
+                    earphoneMic,
+                ) { earphoneMic = it; prefs.useEarphoneMic = it }
+                SwitchRow(
+                    "Noise reduction",
+                    "Cleans up background noise and evens out your volume (Gemini mode)",
+                    noiseReduction,
+                ) { noiseReduction = it; prefs.noiseReduction = it }
                 OutlinedTextField(
                     value = speechLang,
                     onValueChange = { speechLang = it; prefs.speechLanguage = it },
@@ -359,6 +399,18 @@ fun SettingsScreen(
                     "Mutes media and notification sounds until you tap stop",
                     muteBeeps,
                 ) { muteBeeps = it; prefs.muteBeeps = it }
+            }
+
+            // ----- My words -----
+            Section("My words") {
+                Hint("Names and words it keeps getting wrong. Separate with commas or new lines. Gemini will spell them exactly like this.")
+                OutlinedTextField(
+                    value = vocabulary,
+                    onValueChange = { vocabulary = it; prefs.vocabulary = it },
+                    label = { Text("e.g. Cladio, Voltronics, VFD, servo drive, Duynefontein") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // ----- Try it -----

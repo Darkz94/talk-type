@@ -39,6 +39,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private lateinit var wm: WindowManager
     private lateinit var prefs: Prefs
     private lateinit var speech: SpeechController
+    private lateinit var headset: HeadsetMic
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -58,6 +59,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = Prefs(this)
         speech = SpeechController(this, this)
+        headset = HeadsetMic(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -71,6 +73,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     override fun onDestroy() {
         if (::speech.isInitialized) speech.cancel()
         recorder?.cancel()
+        if (::headset.isInitialized) headset.disable()
         hideBubble()
         scope.cancel()
         super.onDestroy()
@@ -256,8 +259,11 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         findFocusedEditable()?.let { target = it }
         buzz()
         setState(BubbleView.State.RECORDING)
+        if (prefs.useEarphoneMic) headset.enable()
         if (prefs.useGeminiAudio) {
             val rec = AudioRecorder(
+                preferredDevice = headset.inputDevice,
+                noiseReduction = prefs.noiseReduction,
                 onLevel = { bubble?.level = it },
                 onMaxReached = {
                     if (state == BubbleView.State.RECORDING && recorder != null) {
@@ -281,6 +287,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val rec = recorder ?: return
         recorder = null
         val wav = rec.stop()
+        headset.disable()
         if (rec.peak == 0) {
             toast("The mic was silenced by Android. Switch Speech to 'Phone' in TalkType.")
             backToIdle()
@@ -318,6 +325,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     }
 
     override fun onFinished(text: String) {
+        headset.disable()
         if (text.isBlank()) {
             toast("Didn't catch that")
             backToIdle()
@@ -333,6 +341,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     }
 
     override fun onFailed(message: String) {
+        headset.disable()
         toast(message)
         backToIdle()
     }
