@@ -9,9 +9,6 @@ import java.net.URL
 /** Minimal client for the Gemini API's free tier (key from https://aistudio.google.com/apikey). */
 object GeminiClient {
 
-    /** [retryable] is false for problems a retry won't fix (bad key, daily limit). */
-    class GeminiException(message: String, val retryable: Boolean = true) : Exception(message)
-
     /** Text in, text out. Blocking – run off the main thread. */
     fun generate(apiKey: String, model: String, system: String, user: String): String =
         call(apiKey, model, system, JSONArray().put(JSONObject().put("text", user)), readTimeoutMs = 20_000)
@@ -55,16 +52,16 @@ object GeminiClient {
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 throw when (code) {
-                    429 -> GeminiException("free limit reached for now", retryable = false)
-                    400, 401, 403, 404 -> GeminiException("check your API key / model (${errorMessage(text)})", retryable = false)
-                    else -> GeminiException("HTTP $code: ${errorMessage(text)}")
+                    429 -> ApiException("Gemini free limit reached for now", retryable = false)
+                    400, 401, 403, 404 -> ApiException("check your Gemini key / model (${errorMessage(text)})", retryable = false)
+                    else -> ApiException("HTTP $code: ${errorMessage(text)}")
                 }
             }
 
             val candidates = JSONObject(text).optJSONArray("candidates")
-            if (candidates == null || candidates.length() == 0) throw GeminiException("empty response")
+            if (candidates == null || candidates.length() == 0) throw ApiException("empty response")
             val parts = candidates.getJSONObject(0).optJSONObject("content")?.optJSONArray("parts")
-                ?: throw GeminiException("empty response")
+                ?: throw ApiException("empty response")
 
             val sb = StringBuilder()
             for (i in 0 until parts.length()) {

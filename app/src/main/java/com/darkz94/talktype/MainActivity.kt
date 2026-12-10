@@ -156,6 +156,8 @@ fun SettingsScreen(
     var earphoneMic by remember { mutableStateOf(prefs.useEarphoneMic) }
     var noiseReduction by remember { mutableStateOf(prefs.noiseReduction) }
     var vocabulary by remember { mutableStateOf(prefs.vocabulary) }
+    var groqKey by remember { mutableStateOf(prefs.groqKey) }
+    var screenContext by remember { mutableStateOf(prefs.screenContext) }
     var aiStatus by remember { mutableStateOf("") }
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
@@ -250,7 +252,7 @@ fun SettingsScreen(
                 SwitchRow("Only when the keyboard is open", "Hides the bubble until you start typing", onlyWithKeyboard) {
                     onlyWithKeyboard = it; prefs.onlyWithKeyboard = it
                 }
-                Hint("Drag the bubble to move it. Purple = ready, red = listening, amber = working.")
+                Hint("Drag the bubble to move it. Purple = ready, red = listening, amber = working, orange = tap to retry (hold to discard).")
             }
 
             // ----- Tone -----
@@ -350,28 +352,52 @@ fun SettingsScreen(
             Section("Speech") {
                 Text("Who listens to you", style = MaterialTheme.typography.bodyLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = engine == Prefs.ENGINE_GEMINI,
-                        onClick = { engine = Prefs.ENGINE_GEMINI; prefs.engine = Prefs.ENGINE_GEMINI },
-                        label = { Text("Gemini (best)") },
-                    )
-                    FilterChip(
-                        selected = engine == Prefs.ENGINE_PHONE,
-                        onClick = { engine = Prefs.ENGINE_PHONE; prefs.engine = Prefs.ENGINE_PHONE },
-                        label = { Text("Phone (offline)") },
-                    )
+                    listOf(
+                        Prefs.ENGINE_WHISPER to "Whisper (best)",
+                        Prefs.ENGINE_GEMINI to "Gemini",
+                        Prefs.ENGINE_PHONE to "Phone (offline)",
+                    ).forEach { (id, label) ->
+                        FilterChip(
+                            selected = engine == id,
+                            onClick = { engine = id; prefs.engine = id },
+                            label = { Text(label) },
+                        )
+                    }
                 }
+                val hasGemini = aiEnabled && apiKey.isNotBlank()
                 Hint(
-                    if (engine == Prefs.ENGINE_GEMINI) {
-                        if (aiEnabled && apiKey.isNotBlank()) {
-                            "Records everything you say with no beeps or cut-offs, then Gemini writes it up with proper grammar. Needs internet."
-                        } else {
-                            "Needs AI rewrite on and a Gemini key (see above). Until then the phone's speech is used."
+                    when (engine) {
+                        Prefs.ENGINE_WHISPER -> when {
+                            groqKey.isBlank() -> "Needs a free Groq key (below). Until then " +
+                                (if (hasGemini) "Gemini listens instead." else "the phone's speech is used.")
+                            hasGemini -> "Whisper writes down every word, then Gemini fixes grammar and applies your tone. Closest to Wispr Flow."
+                            else -> "Whisper writes down every word. Add a Gemini key too for tone, emojis and smarter clean-up."
                         }
-                    } else {
-                        "Android's built-in recogniser. Works offline but can miss words and restarts on pauses. The settings below only apply to this option."
+                        Prefs.ENGINE_GEMINI ->
+                            if (hasGemini) "Gemini listens and writes the message in one step. Needs internet."
+                            else "Needs AI rewrite on and a Gemini key (above). Until then the phone's speech is used."
+                        else -> "Android's built-in recogniser. Works offline but can miss words and restarts on pauses."
                     }
                 )
+                if (engine == Prefs.ENGINE_WHISPER) {
+                    OutlinedTextField(
+                        value = groqKey,
+                        onValueChange = { groqKey = it; prefs.groqKey = it },
+                        label = { Text("Groq API key (free)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(onClick = { onOpenUrl("https://console.groq.com/keys") }) {
+                        Text("Get a free key at console.groq.com")
+                    }
+                }
+                SwitchRow(
+                    "Use screen context",
+                    "Sends the app name and a little of the visible chat with your voice, so names are spelled right and the style fits. Turn off for private chats.",
+                    screenContext,
+                ) { screenContext = it; prefs.screenContext = it }
                 SwitchRow(
                     "Use earphone mic",
                     "Records from your Bluetooth earphones/EarPods when they're connected",
@@ -403,7 +429,8 @@ fun SettingsScreen(
 
             // ----- My words -----
             Section("My words") {
-                Hint("Names and words it keeps getting wrong. Separate with commas or new lines. Gemini will spell them exactly like this.")
+                Hint("Names and words it keeps getting wrong. Separate with commas or new lines. They'll be spelled exactly like this.")
+                Hint("Shortcut: select a word in any chat box, then hold the bubble to add it here.")
                 OutlinedTextField(
                     value = vocabulary,
                     onValueChange = { vocabulary = it; prefs.vocabulary = it },

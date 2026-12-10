@@ -51,6 +51,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     // Gemini listening mode
     private var recorder: AudioRecorder? = null
     private var pendingAudio: ByteArray? = null
+    private var screenContext: String = ""
 
     private val checkFocus = Runnable { updateFromFocus() }
 
@@ -237,13 +238,30 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     }
 
     private fun onBubbleLongPress() {
-        if (state == BubbleView.State.RETRY) {
-            pendingAudio = null
+        when (state) {
+            BubbleView.State.RETRY -> {
+                pendingAudio = null
+                buzz()
+                toast("Recording discarded")
+                backToIdle()
+            }
+            BubbleView.State.IDLE -> rememberSelectedWord()
+            else -> onBubbleTap()
+        }
+    }
+
+    /** Hold the bubble with a word selected in the text box → it's added to My words. */
+    private fun rememberSelectedWord() {
+        val node = target?.takeIf { it.refresh() && it.isEditable } ?: findFocusedEditable()
+        val text = node?.let { currentText(it) }.orEmpty()
+        val start = node?.textSelectionStart ?: -1
+        val end = node?.textSelectionEnd ?: -1
+        val selected = if (start in 0 until end && end <= text.length) text.substring(start, end).trim() else ""
+        if (selected.isNotEmpty() && selected.length <= 60) {
             buzz()
-            toast("Recording discarded")
-            backToIdle()
+            toast(if (prefs.addWord(selected)) "Added \"$selected\" to My words" else "\"$selected\" is already in My words")
         } else {
-            onBubbleTap()
+            toast("Select a word in the text box first, then hold the bubble to remember it")
         }
     }
 
@@ -257,10 +275,11 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         }
         // Remember the text box now, in case focus moves while we work.
         findFocusedEditable()?.let { target = it }
+        screenContext = if (prefs.screenContext) ScreenContext.capture(this, target) else ""
         buzz()
         setState(BubbleView.State.RECORDING)
         if (prefs.useEarphoneMic) headset.enable()
-        if (prefs.useGeminiAudio) {
+        if (prefs.effectiveEngine != Prefs.ENGINE_PHONE) {
             val rec = AudioRecorder(
                 preferredDevice = headset.inputDevice,
                 noiseReduction = prefs.noiseReduction,
@@ -276,12 +295,12 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                 recorder = rec
                 return
             }
-            toast("Couldn't open the mic for Gemini – using phone speech instead")
+            toast("Couldn't open the mic – using phone speech instead")
         }
         speech.start()
     }
 
-    // ---------- Gemini listening ----------
+    // ---------- Whisper / Gemini listening ----------
 
     private fun finishGeminiRecording() {
         val rec = recorder ?: return
@@ -303,11 +322,24 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     private fun sendAudio(wav: ByteArray) {
         setState(BubbleView.State.PROCESSING)
+        val context = screenContext
         scope.launch {
             try {
-                val text = TextProcessor(this@TalkTypeService).processAudio(wav)
+                val tp = TextProcessor(this@TalkTypeService)
+                val result: TextProcessor.Result = if (prefs.effectiveEngine == Prefs.ENGINE_WHISPER) {
+                    try {
+                        tp.processWhisper(wav, context)
+                    } catch (e: Exception) {
+                        // Whisper down or limit hit: let Gemini listen instead, if it can.
+                        if (!prefs.canGeminiAudio) throw e
+                        TextProcessor.Result(tp.processAudio(wav, context), "Whisper unavailable (${e.message}), used Gemini")
+                    }
+                } else {
+                    TextProcessor.Result(tp.processAudio(wav, context), null)
+                }
                 pendingAudio = null
-                if (text.isBlank()) toast("Didn't hear any speech") else insertText(text)
+                if (result.text.isBlank()) toast("Didn't hear any speech") else insertText(result.text)
+                result.note?.let { toast(it) }
                 backToIdle()
             } catch (e: Exception) {
                 // Keep the recording so nothing is lost: tap to retry, hold to discard.
@@ -333,7 +365,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         }
         setState(BubbleView.State.PROCESSING)
         scope.launch {
-            val result = TextProcessor(this@TalkTypeService).process(text)
+            val result = TextProcessor(this@TalkTypeService).process(text, screenContext)
             insertText(result.text)
             result.note?.let { toast(it) }
             backToIdle()

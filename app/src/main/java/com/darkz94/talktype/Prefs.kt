@@ -90,14 +90,45 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("prefer_offline", false)
         set(v) = sp.edit().putBoolean("prefer_offline", v).apply()
 
-    /** "gemini" = record audio and let Gemini transcribe (best). "phone" = Android's recogniser (offline-capable). */
+    /**
+     * Who listens: "whisper" = Groq Whisper writes it down, Gemini tidies it (best),
+     * "gemini" = Gemini listens and writes in one step, "phone" = Android's recogniser (offline).
+     */
     var engine: String
-        get() = sp.getString("engine", ENGINE_GEMINI) ?: ENGINE_GEMINI
+        get() = sp.getString("engine", ENGINE_WHISPER) ?: ENGINE_WHISPER
         set(v) = sp.edit().putString("engine", v).apply()
 
-    /** Gemini listening is used only when it's selected, AI is on and a key is set. */
-    val useGeminiAudio: Boolean
-        get() = engine == ENGINE_GEMINI && aiEnabled && apiKey.isNotBlank()
+    var groqKey: String
+        get() = sp.getString("groq_key", "") ?: ""
+        set(v) = sp.edit().putString("groq_key", v.trim()).apply()
+
+    val canGeminiAudio: Boolean
+        get() = aiEnabled && apiKey.isNotBlank()
+
+    /** The engine that will actually be used, given which keys are filled in. */
+    val effectiveEngine: String
+        get() = when {
+            engine == ENGINE_PHONE -> ENGINE_PHONE
+            engine == ENGINE_WHISPER && groqKey.isNotBlank() -> ENGINE_WHISPER
+            canGeminiAudio -> ENGINE_GEMINI
+            groqKey.isNotBlank() -> ENGINE_WHISPER
+            else -> ENGINE_PHONE
+        }
+
+    /** Send the app name and a little visible text along, so names are spelled right. */
+    var screenContext: Boolean
+        get() = sp.getBoolean("screen_context", true)
+        set(v) = sp.edit().putBoolean("screen_context", v).apply()
+
+    /** Adds a word to My words (if it isn't there already). Returns false if it was already there. */
+    fun addWord(word: String): Boolean {
+        val w = word.trim()
+        if (w.isEmpty()) return false
+        val existing = vocabulary.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        if (existing.any { it.equals(w, ignoreCase = true) }) return false
+        vocabulary = if (vocabulary.isBlank()) w else vocabulary.trimEnd() + "\n" + w
+        return true
+    }
 
     var useEarphoneMic: Boolean
         get() = sp.getBoolean("earphone_mic", true)
@@ -128,6 +159,7 @@ class Prefs(context: Context) {
         const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         const val ENGINE_GEMINI = "gemini"
         const val ENGINE_PHONE = "phone"
+        const val ENGINE_WHISPER = "whisper"
         const val MODEL_ACCURATE = "gemini-3.5-flash"
     }
 }
