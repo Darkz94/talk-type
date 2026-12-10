@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// GitHub Actions passes the run number, so every build has a higher version than the last.
+val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 2
+
 android {
     namespace = "com.darkz94.talktype"
     compileSdk = 35
@@ -12,14 +15,19 @@ android {
         applicationId = "com.darkz94.talktype"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = ciVersionCode
+        versionName = "0.$ciVersionCode"
+
+        // Real phones only – keeps the download small.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     // A fixed key so every build from GitHub Actions can install over the previous one
     // without uninstalling (and losing your settings). Personal sideload use only.
     signingConfigs {
-        getByName("debug") {
+        create("talktype") {
             storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
@@ -29,11 +37,11 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("talktype")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("talktype")
         }
     }
 
@@ -46,6 +54,16 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+    packaging {
+        // Compress the native libraries inside the APK (much smaller download).
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+    lint {
+        checkReleaseBuilds = false
     }
 }
 

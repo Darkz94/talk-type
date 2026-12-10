@@ -4,7 +4,7 @@ A personal, free voice-to-text overlay for Android. Tap a chat box, a mic bubble
 
 ## Download
 
-Every push to `main` builds a new APK automatically. Get it from **Releases → latest → TalkType.apk** and install it (allow "install unknown apps" for your browser/files app). New builds install over the old one and keep your settings.
+Every push to `main` builds a new APK automatically. The app checks for new builds when you open it and offers an **Update now** button.
 
 ## Setup on the phone
 

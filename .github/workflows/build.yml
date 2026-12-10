@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: build-apk
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -25,23 +25,38 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
+      - name: Build release APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk TalkType.apk
+          ./gradlew assembleRelease -PversionCode=${{ github.run_number }} --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk TalkType.apk
+
+      - name: Write version.json (read by the in-app updater)
+        run: |
+          jq -n \
+            --argjson code ${{ github.run_number }} \
+            --arg name "0.${{ github.run_number }}" \
+            --argjson size "$(stat -c%s TalkType.apk)" \
+            --arg notes "$(git log -1 --pretty=%s)" \
+            '{versionCode: $code, versionName: $name, size: $size, notes: $notes}' > version.json
+          cat version.json
 
       - uses: actions/upload-artifact@v4
         with:
           name: TalkType-apk
-          path: TalkType.apk
+          path: |
+            TalkType.apk
+            version.json
 
-      - name: Publish to the "latest" release (easy phone download)
+      # Replace the files in the existing "latest" release instead of deleting it,
+      # so the download link never disappears. version.json goes last, so the app only
+      # sees the new version once its APK is fully uploaded.
+      - name: Publish to the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest TalkType.apk \
-            --title "TalkType – latest build" \
-            --notes "Built from commit ${GITHUB_SHA::7}. Download TalkType.apk below and install it." \
-            --latest
+          gh release view latest >/dev/null 2>&1 || \
+            gh release create latest --title "TalkType – latest build" --notes "First build" --latest
+          gh release upload latest TalkType.apk --clobber
+          gh release upload latest version.json --clobber
+          gh release edit latest --notes "Version 0.${{ github.run_number }}: $(git log -1 --pretty=%s)"

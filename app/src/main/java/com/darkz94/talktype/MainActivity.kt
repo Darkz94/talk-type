@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,6 +143,47 @@ fun SettingsScreen(
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
 
+    var update by remember { mutableStateOf<Updater.UpdateInfo?>(null) }
+    var updateStatus by remember { mutableStateOf("") }
+    var updating by remember { mutableStateOf(false) }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (manual) updateStatus = "Checking…"
+        scope.launch {
+            try {
+                update = Updater.check()
+                updateStatus = if (update == null && manual) "You're on the latest version ✓" else ""
+            } catch (e: Exception) {
+                if (manual) updateStatus = "Couldn't check: ${e.message}"
+            }
+        }
+    }
+
+    fun startUpdate(info: Updater.UpdateInfo) {
+        if (updating) return
+        if (!Updater.ensureInstallPermission(context)) {
+            updateStatus = "Allow TalkType to install apps, then come back and tap Update again."
+            return
+        }
+        updating = true
+        updateStatus = "Downloading… 0%"
+        scope.launch {
+            try {
+                val apk = Updater.download(context, info) { p ->
+                    updateStatus = "Downloading… ${(p * 100).toInt()}%"
+                }
+                updateStatus = "Tap Update / Install on the next screen."
+                Updater.install(context, apk)
+            } catch (e: Exception) {
+                updateStatus = "Update failed: ${e.message}"
+            } finally {
+                updating = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { checkForUpdates(manual = false) }
+
     Scaffold { padding ->
         Column(
             modifier = Modifier
@@ -156,6 +198,17 @@ fun SettingsScreen(
                 "Tap a chat box, tap the bubble, talk, tap again. Your message gets typed in.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+
+            // ----- Update available -----
+            update?.let { info ->
+                Section("Update available – v${info.versionName}") {
+                    if (info.notes.isNotBlank()) Hint(info.notes)
+                    Button(onClick = { startUpdate(info) }, enabled = !updating) {
+                        Text(if (updating) "Updating…" else "Update now")
+                    }
+                    if (updateStatus.isNotEmpty()) Hint(updateStatus)
+                }
+            }
 
             // ----- Setup -----
             Section("Setup") {
@@ -292,6 +345,15 @@ fun SettingsScreen(
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+
+            // ----- About -----
+            Section("About") {
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyLarge)
+                OutlinedButton(onClick = { checkForUpdates(manual = true) }, enabled = !updating) {
+                    Text("Check for updates")
+                }
+                if (update == null && updateStatus.isNotEmpty()) Hint(updateStatus)
             }
 
             Spacer(Modifier.height(24.dp))
