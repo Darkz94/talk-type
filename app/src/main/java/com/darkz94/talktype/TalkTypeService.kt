@@ -355,7 +355,12 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
                 setState(BubbleView.State.RETRY)
                 val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                 prefs.lastError = "$time – ${e.message}"
-                toast("Couldn't send: ${e.message}\nTap the bubble to retry, hold to discard.", long = true)
+                if (prefs.effectiveEngine == Prefs.ENGINE_PHONE && prefs.engine != Prefs.ENGINE_PHONE) {
+                    // A free limit was hit: this recording can't be sent, but the next ones will use phone speech.
+                    toast("${e.message}. Hold the bubble to discard this one; your next messages will use phone speech until the limit resets.", long = true)
+                } else {
+                    toast("Couldn't send: ${e.message}\nTap the bubble to retry, hold to discard.", long = true)
+                }
             }
         }
     }

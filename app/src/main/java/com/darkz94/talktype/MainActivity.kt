@@ -503,6 +503,25 @@ fun SettingsScreen(
                 } else {
                     Hint("No problems recorded.")
                 }
+                if (prefs.geminiBlocked) {
+                    Text(
+                        "Gemini's free limit is used up until ${Limits.localTime(prefs.geminiBlockedUntil)}.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (prefs.groqBlocked) {
+                    Text(
+                        "Whisper's free limit is used up until ${Limits.localTime(prefs.groqBlockedUntil)}.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (prefs.geminiBlocked || prefs.groqBlocked) {
+                    Hint("Until then TalkType automatically uses whatever still works (phone speech if needed).")
+                    TextButton(onClick = {
+                        prefs.geminiBlockedUntil = 0; prefs.groqBlockedUntil = 0
+                        keyCheck = "Limits cleared – will try the online services again."
+                    }) { Text("Try online services again now") }
+                }
                 Button(onClick = {
                     keyCheck = "Checking…"
                     scope.launch {

@@ -6,7 +6,31 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** Error from an online service. [retryable] is false when retrying won't help (bad key, limit reached). */
-class ApiException(message: String, val retryable: Boolean = true) : Exception(message)
+class ApiException(
+    message: String,
+    val retryable: Boolean = true,
+    /** Set when a free limit was hit: how long to stop using this service (ms). */
+    val blockForMs: Long = 0,
+) : Exception(message)
+
+object Limits {
+    private val pacific = java.time.ZoneId.of("America/Los_Angeles")
+
+    /** Google's free daily quotas reset at midnight Pacific time (10:00 in South Africa). */
+    fun msUntilPacificMidnight(): Long {
+        val now = java.time.ZonedDateTime.now(pacific)
+        val next = now.toLocalDate().plusDays(1).atStartOfDay(pacific)
+        return java.time.Duration.between(now, next).toMillis().coerceAtLeast(60_000)
+    }
+
+    fun looksDaily(errorBody: String): Boolean {
+        val t = errorBody.lowercase()
+        return "perday" in t || "per day" in t || "daily" in t || "rpd" in t || "(asd)" in t
+    }
+
+    fun localTime(epochMs: Long): String =
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(epochMs))
+}
 
 /**
  * Whisper Large v3 speech-to-text on Groq's free tier (key from https://console.groq.com/keys).
@@ -46,7 +70,11 @@ object GroqClient {
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 throw when (code) {
-                    429 -> ApiException("Whisper free limit reached for now", retryable = false)
+                    429 -> if (Limits.looksDaily(text)) {
+                        ApiException("Whisper's free daily limit is used up", retryable = false, blockForMs = 60 * 60_000L)
+                    } else {
+                        ApiException("Whisper is busy (too many requests a minute)", retryable = false, blockForMs = 60_000L)
+                    }
                     400, 401, 403, 404 -> ApiException("check your Groq key (${errorMessage(text)})", retryable = false)
                     413 -> ApiException("recording too long", retryable = false)
                     else -> ApiException("Groq HTTP $code: ${errorMessage(text)}")

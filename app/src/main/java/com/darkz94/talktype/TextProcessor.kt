@@ -43,9 +43,16 @@ class TextProcessor(context: Context) {
         val emojis = emojiSettings(tone, packageName)
         val target = Languages.byCode(prefs.translateTo)
 
+        if (prefs.aiEnabled && prefs.apiKey.isNotBlank() && prefs.geminiBlocked) {
+            val until = Limits.localTime(prefs.geminiBlockedUntil)
+            return@withContext Result(
+                finish(offline(raw, tone, emojis.enabled, target)),
+                "Gemini's free limit is used up until $until – basic tidy-up only"
+            )
+        }
         if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
             try {
-                val out = withRetries {
+                val out = withRetries(gemini = true) {
                     stripWrapping(
                         GeminiClient.generate(
                             prefs.apiKey, prefs.model,
@@ -67,7 +74,7 @@ class TextProcessor(context: Context) {
     /** Whisper transcribes, then [process] applies tone/emojis/translation. Throws if Whisper fails. */
     suspend fun processWhisper(wav: ByteArray, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
         val language = prefs.speechLanguage.substringBefore('-').lowercase().takeIf { it.length == 2 }
-        val transcript = withRetries {
+        val transcript = withRetries(gemini = false) {
             GroqClient.transcribe(prefs.groqKey, wav, whisperPrompt(prefs.vocabulary, context), language)
         }
         if (transcript.isBlank() || isWhisperHallucination(transcript)) return@withContext Result("", null)
@@ -80,20 +87,24 @@ class TextProcessor(context: Context) {
         val system = systemPrompt(
             tone, emojiSettings(tone, packageName), Languages.byCode(prefs.translateTo), prefs.vocabulary, context
         ) + AUDIO_RULES
-        val out = withRetries {
+        val out = withRetries(gemini = true) {
             stripWrapping(GeminiClient.generateFromAudio(prefs.apiKey, prefs.model, system, AUDIO_INSTRUCTION, wav))
         }
         if (out.equals(NO_SPEECH, ignoreCase = true)) "" else finish(out)
     }
 
     /** Up to 3 tries with a short wait, except for errors a retry can't fix. */
-    private suspend fun <T> withRetries(block: () -> T): T {
+    private suspend fun <T> withRetries(gemini: Boolean, block: () -> T): T {
         var last: Exception? = null
         for (attempt in 0 until 3) {
             try {
                 return block()
             } catch (e: ApiException) {
                 last = e
+                if (e.blockForMs > 0) {
+                    val until = System.currentTimeMillis() + e.blockForMs
+                    if (gemini) prefs.geminiBlockedUntil = until else prefs.groqBlockedUntil = until
+                }
                 if (!e.retryable) throw e
             } catch (e: Exception) {
                 last = e

@@ -130,13 +130,29 @@ class Prefs(context: Context) {
 
     /** The engine that will actually be used, given which keys are filled in. */
     val effectiveEngine: String
-        get() = when {
-            engine == ENGINE_PHONE -> ENGINE_PHONE
-            engine == ENGINE_WHISPER && groqKey.isNotBlank() -> ENGINE_WHISPER
-            canGeminiAudio -> ENGINE_GEMINI
-            groqKey.isNotBlank() -> ENGINE_WHISPER
-            else -> ENGINE_PHONE
+        get() {
+            val whisperOk = groqKey.isNotBlank() && !groqBlocked
+            val geminiOk = canGeminiAudio && !geminiBlocked
+            return when {
+                engine == ENGINE_PHONE -> ENGINE_PHONE
+                engine == ENGINE_WHISPER && whisperOk -> ENGINE_WHISPER
+                geminiOk -> ENGINE_GEMINI
+                whisperOk -> ENGINE_WHISPER
+                else -> ENGINE_PHONE // limits hit or no keys: keep working with phone speech
+            }
         }
+
+    /** When a free limit is hit, that service is skipped until this time. */
+    var geminiBlockedUntil: Long
+        get() = sp.getLong("gemini_blocked_until", 0L)
+        set(v) = sp.edit().putLong("gemini_blocked_until", v).apply()
+
+    var groqBlockedUntil: Long
+        get() = sp.getLong("groq_blocked_until", 0L)
+        set(v) = sp.edit().putLong("groq_blocked_until", v).apply()
+
+    val geminiBlocked: Boolean get() = System.currentTimeMillis() < geminiBlockedUntil
+    val groqBlocked: Boolean get() = System.currentTimeMillis() < groqBlockedUntil
 
     /** Send the app name and a little visible text along, so names are spelled right. */
     var screenContext: Boolean

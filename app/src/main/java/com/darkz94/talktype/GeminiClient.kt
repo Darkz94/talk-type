@@ -52,7 +52,11 @@ object GeminiClient {
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
             if (code !in 200..299) {
                 throw when (code) {
-                    429 -> ApiException("Gemini free limit reached for now", retryable = false)
+                    429 -> if (Limits.looksDaily(text)) {
+                        ApiException("Gemini's free daily limit is used up", retryable = false, blockForMs = Limits.msUntilPacificMidnight())
+                    } else {
+                        ApiException("Gemini is busy (too many requests a minute)", retryable = false, blockForMs = 90_000L)
+                    }
                     400, 401, 403, 404 -> ApiException("check your Gemini key / model (${errorMessage(text)})", retryable = false)
                     else -> ApiException("HTTP $code: ${errorMessage(text)}")
                 }
