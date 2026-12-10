@@ -1,0 +1,111 @@
+package com.darkz94.talktype
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
+import kotlin.math.min
+
+/** The floating mic bubble. Purple = ready, red = recording, amber = working on it. */
+@SuppressLint("ViewConstructor")
+class BubbleView(context: Context) : View(context) {
+
+    enum class State { IDLE, RECORDING, PROCESSING }
+
+    var state: State = State.IDLE
+        set(value) {
+            field = value
+            if (value != State.RECORDING) level = 0f
+            invalidate()
+        }
+
+    var level: Float = 0f
+        set(value) {
+            // Smooth it a little so the halo doesn't flicker.
+            field = field * 0.6f + value * 0.4f
+            invalidate()
+        }
+
+    private var dotsPhase = 0
+    private val dotsTick = object : Runnable {
+        override fun run() {
+            if (state == State.PROCESSING) {
+                dotsPhase = (dotsPhase + 1) % 3
+                invalidate()
+            }
+            postDelayed(this, 300)
+        }
+    }
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val whiteStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val rect = RectF()
+
+    init {
+        // Needed for the soft drop shadow.
+        setLayerType(LAYER_TYPE_SOFTWARE, null)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post(dotsTick)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(dotsTick)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cx = width / 2f
+        val cy = height / 2f
+        val outer = min(width, height) / 2f
+        val r = outer * 0.78f
+
+        val color = when (state) {
+            State.IDLE -> 0xFF6C4CE0.toInt()
+            State.RECORDING -> 0xFFE53935.toInt()
+            State.PROCESSING -> 0xFFF59E0B.toInt()
+        }
+
+        if (state == State.RECORDING) {
+            halo.color = color
+            halo.alpha = (60 + 120 * level).toInt()
+            canvas.drawCircle(cx, cy, r + (outer - r) * (0.4f + 0.6f * level), halo)
+        }
+
+        fill.color = color
+        fill.setShadowLayer(outer * 0.12f, 0f, outer * 0.04f, 0x55000000)
+        canvas.drawCircle(cx, cy, r, fill)
+
+        if (state == State.PROCESSING) {
+            val dotR = r * 0.11f
+            for (i in 0..2) {
+                white.alpha = if (i == dotsPhase) 255 else 120
+                canvas.drawCircle(cx + (i - 1) * r * 0.36f, cy, dotR, white)
+            }
+            white.alpha = 255
+            return
+        }
+
+        // Mic icon
+        val m = r
+        rect.set(cx - m * 0.17f, cy - m * 0.48f, cx + m * 0.17f, cy + m * 0.08f)
+        canvas.drawRoundRect(rect, m * 0.17f, m * 0.17f, white)
+        whiteStroke.strokeWidth = m * 0.08f
+        rect.set(cx - m * 0.32f, cy - m * 0.28f, cx + m * 0.32f, cy + m * 0.26f)
+        canvas.drawArc(rect, 0f, 180f, false, whiteStroke)
+        canvas.drawLine(cx, cy + m * 0.26f, cx, cy + m * 0.42f, whiteStroke)
+        canvas.drawLine(cx - m * 0.16f, cy + m * 0.42f, cx + m * 0.16f, cy + m * 0.42f, whiteStroke)
+    }
+}

@@ -1,0 +1,104 @@
+package com.darkz94.talktype
+
+import android.content.Context
+import android.content.SharedPreferences
+
+enum class Tone(val label: String, val instruction: String) {
+    CLEAN(
+        "Clean",
+        "Clean: keep the speaker's own words and tone as much as possible. Only tidy it up."
+    ),
+    FORMAL(
+        "Formal",
+        "Formal: polite, professional and clear, as if writing to a client or manager. Full sentences, no slang."
+    ),
+    CASUAL(
+        "Casual",
+        "Casual: friendly and natural, like texting a friend or colleague. Contractions are fine."
+    ),
+    CHILL(
+        "Chill",
+        "Chill: very relaxed and laid-back. Short and easy-going; lowercase and light slang are fine."
+    ),
+    HOSTILE(
+        "Hostile",
+        "Hostile: blunt, sharp and clearly irritated. Direct and to the point, no pleasantries. " +
+            "Do not add swear words, threats or insults the speaker did not say."
+    ),
+}
+
+/** A language the message can be translated into. [mlKitCode] is used offline, [aiName] by Gemini. */
+data class TranslateTarget(val label: String, val mlKitCode: String, val aiName: String)
+
+object Languages {
+    val OFF = TranslateTarget("Off", "", "")
+    val targets = listOf(
+        OFF,
+        TranslateTarget("Portuguese (PT)", "pt", "European Portuguese (as spoken in Portugal, not Brazilian Portuguese)"),
+        TranslateTarget("Afrikaans", "af", "Afrikaans"),
+        TranslateTarget("Spanish", "es", "Spanish"),
+        TranslateTarget("French", "fr", "French"),
+        TranslateTarget("German", "de", "German"),
+        TranslateTarget("Italian", "it", "Italian"),
+    )
+
+    fun byCode(code: String): TranslateTarget = targets.firstOrNull { it.mlKitCode == code } ?: OFF
+}
+
+class Prefs(context: Context) {
+    private val sp: SharedPreferences =
+        context.applicationContext.getSharedPreferences("talktype", Context.MODE_PRIVATE)
+
+    var overlayEnabled: Boolean
+        get() = sp.getBoolean("overlay_enabled", true)
+        set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()
+
+    var onlyWithKeyboard: Boolean
+        get() = sp.getBoolean("only_with_keyboard", true)
+        set(v) = sp.edit().putBoolean("only_with_keyboard", v).apply()
+
+    var tone: Tone
+        get() = Tone.entries.firstOrNull { it.name == sp.getString("tone", null) } ?: Tone.CASUAL
+        set(v) = sp.edit().putString("tone", v.name).apply()
+
+    var emojis: Boolean
+        get() = sp.getBoolean("emojis", true)
+        set(v) = sp.edit().putBoolean("emojis", v).apply()
+
+    var aiEnabled: Boolean
+        get() = sp.getBoolean("ai_enabled", true)
+        set(v) = sp.edit().putBoolean("ai_enabled", v).apply()
+
+    var apiKey: String
+        get() = sp.getString("api_key", "") ?: ""
+        set(v) = sp.edit().putString("api_key", v.trim()).apply()
+
+    var model: String
+        get() = sp.getString("model", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
+        set(v) = sp.edit().putString("model", v.trim()).apply()
+
+    /** ML Kit language code, or "" for no translation. */
+    var translateTo: String
+        get() = sp.getString("translate_to", "") ?: ""
+        set(v) = sp.edit().putString("translate_to", v).apply()
+
+    var speechLanguage: String
+        get() = sp.getString("speech_language", null)?.takeIf { it.isNotBlank() } ?: "en-ZA"
+        set(v) = sp.edit().putString("speech_language", v.trim()).apply()
+
+    var preferOffline: Boolean
+        get() = sp.getBoolean("prefer_offline", false)
+        set(v) = sp.edit().putBoolean("prefer_offline", v).apply()
+
+    var bubbleX: Int
+        get() = sp.getInt("bubble_x", -1)
+        set(v) = sp.edit().putInt("bubble_x", v).apply()
+
+    var bubbleY: Int
+        get() = sp.getInt("bubble_y", -1)
+        set(v) = sp.edit().putInt("bubble_y", v).apply()
+
+    companion object {
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    }
+}

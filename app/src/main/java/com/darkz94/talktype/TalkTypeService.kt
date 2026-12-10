@@ -1,0 +1,325 @@
+package com.darkz94.talktype
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * Watches for a focused text box, shows the mic bubble, records on tap,
+ * and types the finished message into that text box.
+ */
+class TalkTypeService : AccessibilityService(), SpeechController.Listener {
+
+    private lateinit var wm: WindowManager
+    private lateinit var prefs: Prefs
+    private lateinit var speech: SpeechController
+    private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private var bubble: BubbleView? = null
+    private var params: WindowManager.LayoutParams? = null
+    private var target: AccessibilityNodeInfo? = null
+    private var state = BubbleView.State.IDLE
+
+    private val checkFocus = Runnable { updateFromFocus() }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        prefs = Prefs(this)
+        speech = SpeechController(this, this)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || !::prefs.isInitialized) return
+        handler.removeCallbacks(checkFocus)
+        handler.postDelayed(checkFocus, 120)
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        if (::speech.isInitialized) speech.cancel()
+        hideBubble()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------- Focus tracking ----------
+
+    private fun updateFromFocus() {
+        // Never hide the bubble mid-recording or while the message is being prepared.
+        if (state != BubbleView.State.IDLE) return
+        if (!prefs.overlayEnabled) {
+            hideBubble()
+            return
+        }
+        val node = findFocusedEditable()
+        val keyboardOk = !prefs.onlyWithKeyboard || isKeyboardVisible()
+        if (node != null && keyboardOk) {
+            target = node
+            showBubble()
+        } else {
+            target = null
+            hideBubble()
+        }
+    }
+
+    private fun isKeyboardVisible(): Boolean = try {
+        windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    } catch (e: Exception) {
+        true
+    }
+
+    private fun findFocusedEditable(): AccessibilityNodeInfo? {
+        try {
+            val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEditable) return focused
+            for (w in windows) {
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val f = w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
+                if (f.isEditable) return f
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+
+    // ---------- Bubble ----------
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showBubble() {
+        if (bubble != null) return
+        val size = dp(60)
+        val dm = resources.displayMetrics
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.bubbleX.takeIf { it >= 0 } ?: (dm.widthPixels - size - dp(8))
+            y = prefs.bubbleY.takeIf { it >= 0 } ?: (dm.heightPixels * 0.30f).toInt()
+            x = x.coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
+            y = y.coerceIn(0, (dm.heightPixels - size).coerceAtLeast(0))
+        }
+
+        val view = BubbleView(this)
+        view.state = state
+        view.contentDescription = "TalkType microphone"
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+
+        view.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY
+                    startX = lp.x; startY = lp.y
+                    dragging = false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (dragging) {
+                        lp.x = (startX + dx).toInt().coerceIn(0, (dm.widthPixels - size).coerceAtLeast(0))
+                        lp.y = (startY + dy).toInt().coerceIn(0, (dm.heightPixels - size).coerceAtLeast(0))
+                        try {
+                            wm.updateViewLayout(view, lp)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        prefs.bubbleX = lp.x
+                        prefs.bubbleY = lp.y
+                    } else {
+                        onBubbleTap()
+                    }
+                }
+            }
+            true
+        }
+
+        try {
+            wm.addView(view, lp)
+            bubble = view
+            params = lp
+        } catch (e: Exception) {
+            bubble = null
+        }
+    }
+
+    private fun hideBubble() {
+        val b = bubble ?: return
+        try {
+            wm.removeView(b)
+        } catch (_: Exception) {
+        }
+        bubble = null
+        params = null
+    }
+
+    private fun setState(s: BubbleView.State) {
+        state = s
+        bubble?.state = s
+    }
+
+    private fun buzz() {
+        try {
+            val v = getSystemService(Vibrator::class.java) ?: return
+            v.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun onBubbleTap() {
+        when (state) {
+            BubbleView.State.IDLE -> startRecording()
+            BubbleView.State.RECORDING -> {
+                buzz()
+                speech.stop()
+            }
+            BubbleView.State.PROCESSING -> Unit
+        }
+    }
+
+    private fun startRecording() {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            toast("Allow the microphone in TalkType first")
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        // Remember the text box now, in case focus moves while we work.
+        findFocusedEditable()?.let { target = it }
+        buzz()
+        setState(BubbleView.State.RECORDING)
+        speech.start()
+    }
+
+    // ---------- Speech callbacks ----------
+
+    override fun onLevel(level: Float) {
+        bubble?.level = level
+    }
+
+    override fun onFinished(text: String) {
+        if (text.isBlank()) {
+            toast("Didn't catch that")
+            backToIdle()
+            return
+        }
+        setState(BubbleView.State.PROCESSING)
+        scope.launch {
+            val result = TextProcessor(this@TalkTypeService).process(text)
+            insertText(result.text)
+            result.note?.let { toast(it) }
+            backToIdle()
+        }
+    }
+
+    override fun onFailed(message: String) {
+        toast(message)
+        backToIdle()
+    }
+
+    private fun backToIdle() {
+        setState(BubbleView.State.IDLE)
+        handler.removeCallbacks(checkFocus)
+        handler.postDelayed(checkFocus, 300)
+    }
+
+    // ---------- Typing into the chat box ----------
+
+    private fun insertText(text: String) {
+        val node = target?.takeIf { it.refresh() && it.isEditable } ?: findFocusedEditable()
+        if (node == null) {
+            copyToClipboard(text)
+            toast("Copied – paste it into your chat")
+            return
+        }
+
+        val existing = if (Build.VERSION.SDK_INT >= 26 && node.isShowingHintText) "" else node.text?.toString() ?: ""
+        var start = node.textSelectionStart
+        var end = node.textSelectionEnd
+        if (start < 0 || end < 0 || start > existing.length || end > existing.length) {
+            start = existing.length
+            end = existing.length
+        }
+        if (start > end) start = end.also { end = start }
+
+        val before = existing.substring(0, start)
+        val after = existing.substring(end)
+        val insert = (if (before.isNotEmpty() && !before.last().isWhitespace()) " " else "") + text
+        val newText = before + insert + after
+
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        }
+        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            val cursor = before.length + insert.length
+            node.performAction(
+                AccessibilityNodeInfo.ACTION_SET_SELECTION,
+                Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor)
+                }
+            )
+        } else {
+            copyToClipboard(text)
+            if (!node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                toast("Copied – long-press the chat box to paste")
+            }
+        }
+    }
+
+    private fun copyToClipboard(text: String) {
+        getSystemService(ClipboardManager::class.java)
+            ?.setPrimaryClip(ClipData.newPlainText("TalkType", text))
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

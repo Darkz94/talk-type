@@ -1,0 +1,337 @@
+package com.darkz94.talktype
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private var micGranted by mutableStateOf(false)
+    private var serviceOn by mutableStateOf(false)
+
+    private val micLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val prefs = Prefs(this)
+        setContent {
+            TalkTypeTheme {
+                SettingsScreen(
+                    prefs = prefs,
+                    micGranted = micGranted,
+                    serviceOn = serviceOn,
+                    onGrantMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenAccessibility = {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    },
+                    onOpenAppInfo = {
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                        )
+                    },
+                    onOpenUrl = { url -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        serviceOn = isServiceEnabled()
+    }
+
+    private fun isServiceEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        val me = ComponentName(this, TalkTypeService::class.java)
+        return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
+    }
+}
+
+@Composable
+fun TalkTypeTheme(content: @Composable () -> Unit) {
+    val purple = Color(0xFF6C4CE0)
+    val scheme = if (isSystemInDarkTheme()) {
+        darkColorScheme(primary = Color(0xFFB4A1FF), secondary = purple)
+    } else {
+        lightColorScheme(primary = purple, secondary = purple)
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    prefs: Prefs,
+    micGranted: Boolean,
+    serviceOn: Boolean,
+    onGrantMic: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var overlayEnabled by remember { mutableStateOf(prefs.overlayEnabled) }
+    var onlyWithKeyboard by remember { mutableStateOf(prefs.onlyWithKeyboard) }
+    var tone by remember { mutableStateOf(prefs.tone) }
+    var emojis by remember { mutableStateOf(prefs.emojis) }
+    var aiEnabled by remember { mutableStateOf(prefs.aiEnabled) }
+    var apiKey by remember { mutableStateOf(prefs.apiKey) }
+    var model by remember { mutableStateOf(prefs.model) }
+    var translateTo by remember { mutableStateOf(prefs.translateTo) }
+    var speechLang by remember { mutableStateOf(prefs.speechLanguage) }
+    var preferOffline by remember { mutableStateOf(prefs.preferOffline) }
+    var aiStatus by remember { mutableStateOf("") }
+    var downloadStatus by remember { mutableStateOf("") }
+    var testText by remember { mutableStateOf("") }
+
+    Scaffold { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("TalkType", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "Tap a chat box, tap the bubble, talk, tap again. Your message gets typed in.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+
+            // ----- Setup -----
+            Section("Setup") {
+                StatusRow("Microphone", micGranted, "Allow", onGrantMic)
+                StatusRow("Overlay service", serviceOn, "Turn on", onOpenAccessibility)
+                if (!serviceOn) {
+                    Hint(
+                        "In Accessibility, open TalkType (it may be under 'Installed apps' or 'Downloaded apps') and switch it on. " +
+                            "If it's greyed out as a 'Restricted setting', tap App info below, then the ⋮ menu → " +
+                            "'Allow restricted settings', and try again."
+                    )
+                    OutlinedButton(onClick = onOpenAppInfo) { Text("Open App info") }
+                }
+            }
+
+            // ----- Overlay -----
+            Section("Bubble") {
+                SwitchRow("Show the mic bubble", null, overlayEnabled) {
+                    overlayEnabled = it; prefs.overlayEnabled = it
+                }
+                SwitchRow("Only when the keyboard is open", "Hides the bubble until you start typing", onlyWithKeyboard) {
+                    onlyWithKeyboard = it; prefs.onlyWithKeyboard = it
+                }
+                Hint("Drag the bubble to move it. Purple = ready, red = listening, amber = working.")
+            }
+
+            // ----- Tone -----
+            Section("Tone") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tone.entries.forEach { t ->
+                        FilterChip(
+                            selected = tone == t,
+                            onClick = { tone = t; prefs.tone = t },
+                            label = { Text(t.label) },
+                        )
+                    }
+                }
+                SwitchRow("Add emojis", null, emojis) { emojis = it; prefs.emojis = it }
+            }
+
+            // ----- Translate -----
+            Section("Translate") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Languages.targets.forEach { l ->
+                        FilterChip(
+                            selected = translateTo == l.mlKitCode,
+                            onClick = { translateTo = l.mlKitCode; prefs.translateTo = l.mlKitCode },
+                            label = { Text(l.label) },
+                        )
+                    }
+                }
+                if (translateTo.isNotEmpty()) {
+                    Hint("With AI on, Gemini translates and keeps your tone. Without it, the free offline translator is used.")
+                    OutlinedButton(onClick = {
+                        downloadStatus = "Downloading…"
+                        val code = translateTo
+                        scope.launch {
+                            downloadStatus = try {
+                                OfflineTranslator.download(code)
+                                "Offline language pack ready ✓"
+                            } catch (e: Exception) {
+                                "Download failed: ${e.message}"
+                            }
+                        }
+                    }) { Text("Download offline language pack") }
+                    if (downloadStatus.isNotEmpty()) Hint(downloadStatus)
+                }
+            }
+
+            // ----- AI -----
+            Section("AI rewrite (Gemini – free)") {
+                SwitchRow("Use AI for tone, emojis and translation", "Falls back to offline mode if it fails", aiEnabled) {
+                    aiEnabled = it; prefs.aiEnabled = it
+                }
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it; prefs.apiKey = it },
+                    label = { Text("Gemini API key") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { onOpenUrl("https://aistudio.google.com/apikey") }) {
+                    Text("Get a free key at Google AI Studio")
+                }
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it; prefs.model = it },
+                    label = { Text("Model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Hint("Free-tier data may be used by Google to improve its products.")
+                Button(onClick = {
+                    aiStatus = "Testing…"
+                    scope.launch {
+                        val r = TextProcessor(context).process(
+                            "um so yeah i'll be there in like ten minutes sorry traffic is terrible"
+                        )
+                        aiStatus = r.text + (r.note?.let { "\n($it)" } ?: "")
+                    }
+                }) { Text("Test with a sample sentence") }
+                if (aiStatus.isNotEmpty()) Text(aiStatus, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            // ----- Speech -----
+            Section("Speech") {
+                OutlinedTextField(
+                    value = speechLang,
+                    onValueChange = { speechLang = it; prefs.speechLanguage = it },
+                    label = { Text("Speech language (e.g. en-ZA, en-GB, pt-PT)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SwitchRow(
+                    "Prefer offline speech recognition",
+                    "Works without internet if your phone has the offline speech pack",
+                    preferOffline,
+                ) { preferOffline = it; prefs.preferOffline = it }
+            }
+
+            // ----- Try it -----
+            Section("Try it here") {
+                OutlinedTextField(
+                    value = testText,
+                    onValueChange = { testText = it },
+                    label = { Text("Tap here, then use the bubble") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, ok: Boolean, action: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (ok) "✅  $label" else "⚠️  $label",
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (!ok) Button(onClick = onClick) { Text(action) }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
