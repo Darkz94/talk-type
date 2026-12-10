@@ -74,6 +74,7 @@ object OfflineFormatter {
         if (text.isBlank()) return text
         val max = if (tone == Tone.FORMAL) 1 else 2
         val picked = emojiRules.filter { it.first.containsMatchIn(source) }.map { it.second }.distinct().take(max)
+        // ("never use" emojis and skin tone are applied afterwards by EmojiStyle.finish)
         if (picked.isEmpty()) return text
         return text.trimEnd() + " " + picked.joinToString("")
     }

@@ -65,6 +65,29 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("emojis", true)
         set(v) = sp.edit().putBoolean("emojis", v).apply()
 
+    /** Emojis the speaker likes, e.g. "😂🔥🙏👌". */
+    var favoriteEmojis: String
+        get() = sp.getString("favorite_emojis", "") ?: ""
+        set(v) = sp.edit().putString("favorite_emojis", v).apply()
+
+    /** Emojis never to use. */
+    var avoidEmojis: String
+        get() = sp.getString("avoid_emojis", "") ?: ""
+        set(v) = sp.edit().putString("avoid_emojis", v).apply()
+
+    /** 0 = default yellow, 1..5 = light → dark. */
+    var skinTone: Int
+        get() = sp.getInt("skin_tone", 0)
+        set(v) = sp.edit().putInt("skin_tone", v).apply()
+
+    var noEmojisInWorkApps: Boolean
+        get() = sp.getBoolean("no_emojis_work", true)
+        set(v) = sp.edit().putBoolean("no_emojis_work", v).apply()
+
+    var matchChatEmojis: Boolean
+        get() = sp.getBoolean("match_chat_emojis", true)
+        set(v) = sp.edit().putBoolean("match_chat_emojis", v).apply()
+
     var aiEnabled: Boolean
         get() = sp.getBoolean("ai_enabled", true)
         set(v) = sp.edit().putBoolean("ai_enabled", v).apply()

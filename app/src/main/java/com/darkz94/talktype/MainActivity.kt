@@ -145,6 +145,11 @@ fun SettingsScreen(
     var onlyWithKeyboard by remember { mutableStateOf(prefs.onlyWithKeyboard) }
     var tone by remember { mutableStateOf(prefs.tone) }
     var emojis by remember { mutableStateOf(prefs.emojis) }
+    var favEmojis by remember { mutableStateOf(prefs.favoriteEmojis) }
+    var avoidEmojis by remember { mutableStateOf(prefs.avoidEmojis) }
+    var skinTone by remember { mutableStateOf(prefs.skinTone) }
+    var noEmojisWork by remember { mutableStateOf(prefs.noEmojisInWorkApps) }
+    var matchChat by remember { mutableStateOf(prefs.matchChatEmojis) }
     var aiEnabled by remember { mutableStateOf(prefs.aiEnabled) }
     var apiKey by remember { mutableStateOf(prefs.apiKey) }
     var model by remember { mutableStateOf(prefs.model) }
@@ -267,6 +272,42 @@ fun SettingsScreen(
                     }
                 }
                 SwitchRow("Add emojis", null, emojis) { emojis = it; prefs.emojis = it }
+                if (emojis) {
+                    OutlinedTextField(
+                        value = favEmojis,
+                        onValueChange = { favEmojis = it; prefs.favoriteEmojis = it },
+                        label = { Text("Favourite emojis (used first), e.g. 😂🔥🙏👌") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = avoidEmojis,
+                        onValueChange = { avoidEmojis = it; prefs.avoidEmojis = it },
+                        label = { Text("Never use, e.g. 😊🙂") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("Skin tone", style = MaterialTheme.typography.bodyLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EmojiStyle.SKIN_TONES.indices.forEach { i ->
+                            FilterChip(
+                                selected = skinTone == i,
+                                onClick = { skinTone = i; prefs.skinTone = i },
+                                label = { Text(EmojiStyle.sample(i)) },
+                            )
+                        }
+                    }
+                    SwitchRow(
+                        "No emojis in work apps",
+                        "Gmail, Outlook, Teams, Slack, LinkedIn and similar. Formal tone never gets emojis.",
+                        noEmojisWork,
+                    ) { noEmojisWork = it; prefs.noEmojisInWorkApps = it }
+                    SwitchRow(
+                        "Match the chat",
+                        "More emojis if the other person uses lots, fewer if they don't (needs screen context)",
+                        matchChat,
+                    ) { matchChat = it; prefs.matchChatEmojis = it }
+                }
             }
 
             // ----- Translate -----

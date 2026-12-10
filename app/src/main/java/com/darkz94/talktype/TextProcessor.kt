@@ -18,9 +18,29 @@ class TextProcessor(context: Context) {
 
     data class Result(val text: String, val note: String?)
 
-    suspend fun process(raw: String, context: String = ""): Result = withContext(Dispatchers.IO) {
+    /** Emoji settings for one message, after "read the room" rules are applied. */
+    data class EmojiSettings(
+        val enabled: Boolean,
+        val favourites: String = "",
+        val avoid: String = "",
+        val skinTone: Int = 0,
+        val matchChat: Boolean = false,
+    )
+
+    private fun emojiSettings(tone: Tone, packageName: String) = EmojiSettings(
+        enabled = prefs.emojis && tone != Tone.FORMAL &&
+            !(prefs.noEmojisInWorkApps && EmojiStyle.isWorkApp(packageName)),
+        favourites = prefs.favoriteEmojis.trim(),
+        avoid = prefs.avoidEmojis.trim(),
+        skinTone = prefs.skinTone,
+        matchChat = prefs.matchChatEmojis,
+    )
+
+    private fun finish(text: String) = EmojiStyle.finish(text, prefs.avoidEmojis, prefs.skinTone)
+
+    suspend fun process(raw: String, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
         val tone = prefs.tone
-        val emojis = prefs.emojis
+        val emojis = emojiSettings(tone, packageName)
         val target = Languages.byCode(prefs.translateTo)
 
         if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
@@ -35,34 +55,35 @@ class TextProcessor(context: Context) {
                     )
                 }
                 if (out.isBlank()) throw ApiException("empty response")
-                return@withContext Result(out, null)
+                return@withContext Result(finish(out), null)
             } catch (e: Exception) {
-                val fallback = offline(raw, tone, emojis, target)
-                return@withContext Result(fallback, "Offline tidy-up: ${e.message ?: "AI unavailable"}")
+                val fallback = offline(raw, tone, emojis.enabled, target)
+                return@withContext Result(finish(fallback), "Offline tidy-up: ${e.message ?: "AI unavailable"}")
             }
         }
-        Result(offline(raw, tone, emojis, target), null)
+        Result(finish(offline(raw, tone, emojis.enabled, target)), null)
     }
 
     /** Whisper transcribes, then [process] applies tone/emojis/translation. Throws if Whisper fails. */
-    suspend fun processWhisper(wav: ByteArray, context: String = ""): Result = withContext(Dispatchers.IO) {
+    suspend fun processWhisper(wav: ByteArray, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
         val language = prefs.speechLanguage.substringBefore('-').lowercase().takeIf { it.length == 2 }
         val transcript = withRetries {
             GroqClient.transcribe(prefs.groqKey, wav, whisperPrompt(prefs.vocabulary, context), language)
         }
         if (transcript.isBlank() || isWhisperHallucination(transcript)) return@withContext Result("", null)
-        process(transcript, context)
+        process(transcript, context, packageName)
     }
 
     /** Gemini listens to the recording itself. Returns "" if there was no speech. Throws if it can't be done. */
-    suspend fun processAudio(wav: ByteArray, context: String = ""): String = withContext(Dispatchers.IO) {
+    suspend fun processAudio(wav: ByteArray, context: String = "", packageName: String = ""): String = withContext(Dispatchers.IO) {
+        val tone = prefs.tone
         val system = systemPrompt(
-            prefs.tone, prefs.emojis, Languages.byCode(prefs.translateTo), prefs.vocabulary, context
+            tone, emojiSettings(tone, packageName), Languages.byCode(prefs.translateTo), prefs.vocabulary, context
         ) + AUDIO_RULES
         val out = withRetries {
             stripWrapping(GeminiClient.generateFromAudio(prefs.apiKey, prefs.model, system, AUDIO_INSTRUCTION, wav))
         }
-        if (out.equals(NO_SPEECH, ignoreCase = true)) "" else out
+        if (out.equals(NO_SPEECH, ignoreCase = true)) "" else finish(out)
     }
 
     /** Up to 3 tries with a short wait, except for errors a retry can't fix. */
@@ -134,9 +155,34 @@ class TextProcessor(context: Context) {
             return sb.toString().take(800)
         }
 
+        private fun StringBuilder.appendEmojiRules(tone: Tone, e: EmojiSettings, hasContext: Boolean) {
+            if (!e.enabled) {
+                appendLine("Emojis: do not use any emojis.")
+                return
+            }
+            appendLine("Emojis:")
+            appendLine("- Only where they feel natural. Put each emoji right after the phrase it belongs to, inside the message, not all piled up at the end (one at the very end is fine).")
+            appendLine("- Usually 1 or 2 per message; a few more only for a long or very excited message. Never the same emoji twice in a row.")
+            when (tone) {
+                Tone.HOSTILE -> appendLine("- Hostile tone: at most one, like 🙄 😤 or 😒. No happy or cute emojis.")
+                Tone.CHILL -> appendLine("- Chill tone: relaxed ones fit best, like 😎 🤙 ✌️ 😂.")
+                Tone.CASUAL -> appendLine("- Casual tone: friendly, warm ones.")
+                Tone.CLEAN -> appendLine("- Clean tone: at most one, and only if it clearly fits.")
+                Tone.FORMAL -> Unit
+            }
+            if (e.favourites.isNotEmpty()) appendLine("- The speaker's favourite emojis. Prefer these whenever one fits: ${e.favourites}")
+            if (e.avoid.isNotEmpty()) appendLine("- Never use these emojis: ${e.avoid}")
+            if (e.skinTone in 1..5) {
+                appendLine("- For hand and people emojis use the ${EmojiStyle.SKIN_TONES[e.skinTone].lowercase()} skin tone, e.g. 👍${EmojiStyle.modifier(e.skinTone)}.")
+            }
+            if (e.matchChat && hasContext) {
+                appendLine("- Match the chat in the screen context: if the other person uses lots of emojis, a few more is fine; if the chat has few or none, use one at most, or none.")
+            }
+        }
+
         fun systemPrompt(
             tone: Tone,
-            emojis: Boolean,
+            emojis: EmojiSettings,
             target: TranslateTarget,
             vocabulary: String = "",
             context: String = "",
@@ -158,11 +204,7 @@ class TextProcessor(context: Context) {
             }
             appendLine()
             appendLine("Tone: ${tone.instruction}")
-            if (emojis) {
-                appendLine("Emojis: add 1 to 3 emojis that fit naturally (at most 1 for Formal, none if it would look odd).")
-            } else {
-                appendLine("Emojis: do not use any emojis.")
-            }
+            appendEmojiRules(tone, emojis, context.isNotBlank())
             if (target.mlKitCode.isNotEmpty()) {
                 appendLine("Language: write the final message in ${target.aiName}.")
             } else {
