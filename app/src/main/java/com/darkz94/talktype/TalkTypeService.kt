@@ -131,9 +131,11 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private fun findFocusedEditable(): AccessibilityNodeInfo? {
         try {
             val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null && focused.isEditable && !focused.isPassword && !prefs.isExcluded(focused.packageName?.toString().orEmpty())) return focused
+            if (focused != null) return focused.takeIf {
+                it.isEditable && !it.isPassword && !prefs.isExcluded(it.packageName?.toString().orEmpty())
+            }
             for (w in windows) {
-                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION || !(w.isActive || w.isFocused)) continue
                 val f = w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
                 if (f.isEditable && !f.isPassword && !prefs.isExcluded(f.packageName?.toString().orEmpty())) return f
             }
