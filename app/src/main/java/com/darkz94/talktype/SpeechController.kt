@@ -175,7 +175,7 @@ class SpeechController(private val context: Context, private val listener: Liste
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.speechLanguage)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, prefs.preferOffline)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, prefs.preferOffline || prefs.privateMode)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             // Ask for long pauses before a sentence is considered done (many phones ignore this).
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L)
@@ -293,3 +293,4 @@ class SpeechController(private val context: Context, private val listener: Liste
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 }
+

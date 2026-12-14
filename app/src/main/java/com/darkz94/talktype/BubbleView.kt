@@ -18,6 +18,12 @@ class BubbleView(context: Context) : View(context) {
     var state: State = State.IDLE
         set(value) {
             field = value
+            contentDescription = when (value) {
+                State.IDLE -> "Ready. Tap to start recording"
+                State.RECORDING -> "Recording. Tap to stop"
+                State.PROCESSING -> "Preparing your message"
+                State.RETRY -> "Could not send. Tap to retry or hold to discard"
+            }
             if (value != State.RECORDING) level = 0f
             invalidate()
         }
@@ -152,3 +158,4 @@ class BubbleView(context: Context) : View(context) {
         canvas.drawLine(cx - m * 0.16f, cy + m * 0.42f, cx + m * 0.16f, cy + m * 0.42f, whiteStroke)
     }
 }
+

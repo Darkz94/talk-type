@@ -57,7 +57,7 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
         val system = systemPrompt(tone, emojis, target, prefs.vocabulary, context)
         var problem: String? = null
 
-        if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
+        if (!prefs.privateMode && prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
             if (prefs.geminiBlocked) {
                 problem = "Gemini's free limit is used up until ${Limits.localTime(prefs.geminiBlockedUntil)}"
             } else {
@@ -75,7 +75,7 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
         }
 
         // Backup: Groq's free AI model does the same clean-up with the key you already have.
-        if (prefs.aiEnabled && prefs.groqKey.isNotBlank() && !prefs.groqChatBlocked) {
+        if (!prefs.privateMode && prefs.aiEnabled && prefs.groqKey.isNotBlank() && !prefs.groqChatBlocked) {
             try {
                 val out = withRetries(Service.GROQ_AI) {
                     prefs.count("groq_ai")
@@ -87,12 +87,14 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
             }
         }
 
-        val note = problem?.let { "Basic tidy-up only ($it)" }
-        Result(finish(offline(raw, tone, emojis.enabled, target)), note)
+        val offlineResult = offline(raw, tone, emojis.enabled, target)
+        val note = listOfNotNull(problem?.let { "Basic tidy-up only ($it)" }, offlineResult.second).joinToString(" · ").ifBlank { null }
+        Result(finish(offlineResult.first), note)
     }
 
     /** Whisper transcribes, then [process] applies tone/emojis/translation. Throws if Whisper fails. */
     suspend fun processWhisper(audio: Audio, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
+        check(!prefs.privateMode) { "Private mode is on; cloud transcription is disabled" }
         val language = prefs.speechLanguage.substringBefore('-').lowercase().takeIf { it.length == 2 }
         val prompt = whisperPrompt(prefs.vocabulary, context)
         val transcript = withAudioFallback(audio) { a ->
@@ -107,6 +109,7 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
 
     /** Gemini listens to the recording itself. Returns "" if there was no speech. Throws if it can't be done. */
     suspend fun processAudio(audio: Audio, context: String = "", packageName: String = ""): String = withContext(Dispatchers.IO) {
+        check(!prefs.privateMode) { "Private mode is on; cloud transcription is disabled" }
         val tone = toneOverride ?: prefs.tone
         val system = systemPrompt(
             tone, emojiSettings(tone, packageName), Languages.byCode(prefs.translateTo), prefs.vocabulary, context
@@ -154,17 +157,19 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
         throw last ?: Exception("service unavailable")
     }
 
-    private suspend fun offline(raw: String, tone: Tone, emojis: Boolean, target: TranslateTarget): String {
+    private suspend fun offline(raw: String, tone: Tone, emojis: Boolean, target: TranslateTarget): Pair<String, String?> {
+        var warning: String? = null
         var t = OfflineFormatter.clean(raw, tone)
         if (target.mlKitCode.isNotEmpty()) {
             t = try {
                 OfflineTranslator.translate(t, target.mlKitCode)
             } catch (e: Exception) {
+                warning = "Translation unavailable — original text kept"
                 t
             }
         }
         if (emojis) t = OfflineFormatter.addEmojis(t, raw, tone)
-        return t
+        return t to warning
     }
 
     private fun stripWrapping(s: String): String {
@@ -190,7 +195,7 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
 
         /** Whisper sometimes "hears" these stock phrases in silence. */
         private val HALLUCINATIONS = setOf(
-            "thank you.", "thank you", "thanks for watching!", "thanks for watching.", "thank you for watching.",
+            "thanks for watching!", "thanks for watching.", "thank you for watching.",
             "you", "bye.", ".", "subtitles by the amara.org community",
         )
 
@@ -272,3 +277,4 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
         }
     }
 }
+

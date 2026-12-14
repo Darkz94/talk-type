@@ -176,6 +176,9 @@ fun SettingsScreen(
     var vocabulary by remember { mutableStateOf(prefs.vocabulary) }
     var groqKey by remember { mutableStateOf(prefs.groqKey) }
     var screenContext by remember { mutableStateOf(prefs.screenContext) }
+    var privateMode by remember { mutableStateOf(prefs.privateMode) }
+    var historyEnabled by remember { mutableStateOf(prefs.historyEnabled) }
+    var excludedApps by remember { mutableStateOf(prefs.excludedApps) }
     var aiStatus by remember { mutableStateOf("") }
     var downloadStatus by remember { mutableStateOf("") }
     var testText by remember { mutableStateOf("") }
@@ -250,9 +253,15 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
 
+            Section(if (micGranted && serviceOn) "TalkType is ready" else "Finish setting up", initiallyExpanded = true) {
+                Hint(if (micGranted && serviceOn) "Open a text box and tap the microphone bubble to dictate." else "Allow the microphone and turn on the accessibility service below.")
+                Text("Speech: ${if (privateMode) "Phone (offline requested)" else when (prefs.effectiveEngine) { Prefs.ENGINE_WHISPER -> "Groq Whisper"; Prefs.ENGINE_GEMINI -> "Gemini"; else -> "Phone speech" }}  ·  Tone: ${tone.label}", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("Try TalkType here") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            }
+
             // ----- Update available -----
             update?.let { info ->
-                Section("Update available – v${info.versionName}") {
+                Section("Update available – v${info.versionName}", initiallyExpanded = true) {
                     if (info.notes.isNotBlank()) Hint(info.notes)
                     Button(onClick = { startUpdate(info) }, enabled = !updating) {
                         Text(if (updating) "Updating…" else "Update now")
@@ -262,7 +271,7 @@ fun SettingsScreen(
             }
 
             // ----- Setup -----
-            Section("Setup") {
+            Section("Setup", initiallyExpanded = !micGranted || !serviceOn) {
                 StatusRow("Microphone", micGranted, "Allow", onGrantMic)
                 StatusRow("Overlay service", serviceOn, "Turn on", onOpenAccessibility)
                 StatusRow("Bluetooth earphones", btGranted, "Allow", onGrantBt)
@@ -274,6 +283,23 @@ fun SettingsScreen(
                     )
                     OutlinedButton(onClick = onOpenAppInfo) { Text("Open App info") }
                 }
+            }
+
+            Section("Privacy", initiallyExpanded = false) {
+                SwitchRow("Private mode", "Turns off TalkType cloud processing, screen context and history for new messages. Phone speech is asked to work offline, but the phone's speech service may still use the internet.", privateMode) {
+                    privateMode = it; prefs.privateMode = it
+                }
+                SwitchRow("Use screen context", "When online processing is enabled, visible text from the current app may be sent to the provider. Off during private mode.", screenContext) {
+                    screenContext = it; prefs.screenContext = it
+                }
+                SwitchRow("Save message history", "Keeps the last 20 messages on this phone. Off during private mode.", historyEnabled) {
+                    historyEnabled = it; prefs.historyEnabled = it
+                }
+                OutlinedTextField(value = excludedApps, onValueChange = { excludedApps = it; prefs.excludedApps = it },
+                    label = { Text("Excluded app package names") },
+                    supportingText = { Text("One Android package name per line, for example com.example.app. The bubble will not appear in these apps.") },
+                    minLines = 2, modifier = Modifier.fillMaxWidth())
+                Hint("API keys are encrypted using Android Keystore. Existing message history remains until you clear it below.")
             }
 
             // ----- Overlay -----
@@ -457,7 +483,7 @@ fun SettingsScreen(
                     listOf(
                         Prefs.ENGINE_WHISPER to "Whisper (best)",
                         Prefs.ENGINE_GEMINI to "Gemini",
-                        Prefs.ENGINE_PHONE to "Phone (offline)",
+                        Prefs.ENGINE_PHONE to "Phone speech",
                     ).forEach { (id, label) ->
                         FilterChip(
                             selected = engine == id,
@@ -478,7 +504,7 @@ fun SettingsScreen(
                         Prefs.ENGINE_GEMINI ->
                             if (hasGemini) "Gemini listens and writes the message in one step. Needs internet."
                             else "Needs AI rewrite on and a Gemini key (above). Until then the phone's speech is used."
-                        else -> "Android's built-in recogniser. Works offline but can miss words and restarts on pauses."
+                        else -> "Android's speech service. Offline use depends on your phone and its downloaded language pack; it can miss words and restart on pauses."
                     }
                 )
                 if (engine == Prefs.ENGINE_WHISPER) {
@@ -495,11 +521,6 @@ fun SettingsScreen(
                         Text("Get a free key at console.groq.com")
                     }
                 }
-                SwitchRow(
-                    "Use screen context",
-                    "Sends the app name and a little of the visible chat with your voice, so names are spelled right and the style fits. Turn off for private chats.",
-                    screenContext,
-                ) { screenContext = it; prefs.screenContext = it }
                 SwitchRow(
                     "Use earphone mic",
                     "Records from your Bluetooth earphones/EarPods when they're connected",
@@ -547,17 +568,6 @@ fun SettingsScreen(
                 )
             }
 
-            // ----- Try it -----
-            Section("Try it here") {
-                OutlinedTextField(
-                    value = testText,
-                    onValueChange = { testText = it },
-                    label = { Text("Tap here, then use the bubble") },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
             // ----- About -----
             // ----- History -----
             Section("History") {
@@ -577,6 +587,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
+                                TextButton(onClick = { prefs.deleteHistory(item.time, item.app, item.text); history = prefs.history() }) { Text("Delete") }
                                 TextButton(onClick = {
                                     val cm = context.getSystemService(android.content.ClipboardManager::class.java)
                                     cm?.setPrimaryClip(android.content.ClipData.newPlainText("TalkType", item.text))
@@ -642,14 +653,18 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Section(title: String, initiallyExpanded: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            content()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Open") }
+            }
+            if (expanded) content()
         }
     }
 }
@@ -754,3 +769,4 @@ private fun AppToneRow(name: String, tone: Tone?, onChange: (Tone?) -> Unit) {
         }
     }
 }
+

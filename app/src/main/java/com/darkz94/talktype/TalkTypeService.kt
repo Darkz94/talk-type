@@ -131,11 +131,11 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private fun findFocusedEditable(): AccessibilityNodeInfo? {
         try {
             val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null && focused.isEditable) return focused
+            if (focused != null && focused.isEditable && !focused.isPassword && !prefs.isExcluded(focused.packageName?.toString().orEmpty())) return focused
             for (w in windows) {
                 if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
                 val f = w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
-                if (f.isEditable) return f
+                if (f.isEditable && !f.isPassword && !prefs.isExcluded(f.packageName?.toString().orEmpty())) return f
             }
         } catch (_: Exception) {
         }
@@ -318,11 +318,17 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             return
         }
         // Remember the text box now, in case focus moves while we work.
-        findFocusedEditable()?.let { target = it }
+        val destination = findFocusedEditable()
+        if (destination == null) {
+            toast("Open an allowed text field first")
+            updateFromFocus()
+            return
+        }
+        target = destination
         handler.removeCallbacks(hideUndo); hideUndo.run()
         handler.removeCallbacks(hidePicker); hidePicker.run()
         lastInsert = null
-        screenContext = if (prefs.screenContext) ScreenContext.capture(this, target) else ""
+        screenContext = if (prefs.screenContext && !prefs.privateMode) ScreenContext.capture(this, target) else ""
         targetPackage = currentPackage()
         recordingTone = effectiveTone(targetPackage)
         buzz()
@@ -460,12 +466,13 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     private fun insertText(text: String) {
         prefs.count("messages")
-        val node = target?.takeIf { it.refresh() && it.isEditable } ?: findFocusedEditable()
+        val focused = findFocusedEditable()
+        val node = target?.takeIf { it.refresh() && it.isEditable && !it.isPassword && it == focused && !prefs.isExcluded(it.packageName?.toString().orEmpty()) }
         if (node == null) {
             prefs.addHistory(text, "")
             oneOffTone = null
             copyToClipboard(text)
-            toast("Copied – paste it into your chat")
+            toast("Destination changed. Message copied — paste it where you want it.", long = true)
             return
         }
 
@@ -530,7 +537,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val li = lastInsert ?: return
         lastInsert = null
         handler.removeCallbacks(hideUndo); hideUndo.run()
-        val node = li.node.takeIf { it.refresh() } ?: findFocusedEditable()
+        val node = li.node.takeIf { it.refresh() && it == findFocusedEditable() && !it.isPassword }
         if (node == null) {
             toast("Couldn't undo – the chat box is gone")
             return
@@ -538,8 +545,6 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val current = currentText(node)
         val restored = when {
             current == li.after -> li.before
-            li.inserted.isNotEmpty() && current.contains(li.inserted) -> current.replaceFirst(li.inserted, "")
-            li.inserted.trim().isNotEmpty() && current.contains(li.inserted.trim()) -> current.replaceFirst(li.inserted.trim(), "")
             else -> {
                 toast("The text changed, so it couldn't be undone")
                 return
@@ -730,3 +735,4 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         )
     }
 }
+
