@@ -50,7 +50,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     // Gemini listening mode
     private var recorder: AudioRecorder? = null
-    private var pendingAudio: ByteArray? = null
+    private var pendingAudio: Audio? = null
     private var screenContext: String = ""
     private var targetPackage: String = ""
 
@@ -307,22 +307,31 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private fun finishGeminiRecording() {
         val rec = recorder ?: return
         recorder = null
-        val wav = rec.stop()
+        val pcm = rec.stop()
         headset.disable()
         if (rec.peak == 0) {
             toast("The mic was silenced by Android. Switch Speech to 'Phone' in TalkType.")
             backToIdle()
             return
         }
-        if (wav.size < 44 + AudioRecorder.RATE * 2 / 2) { // under half a second
-            toast("Didn't catch that")
-            backToIdle()
-            return
+        setState(BubbleView.State.PROCESSING)
+        scope.launch {
+            // Cut silence and compress off the main thread.
+            val audio = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                val trimmed = AudioTools.trimSilence(pcm)
+                if (trimmed.size < AudioRecorder.RATE * 2 * 3 / 10) null // under 0.3 s of speech
+                else AudioTools.prepare(trimmed, rec.wavOf(trimmed), cacheDir, prefs.compressAudio)
+            }
+            if (audio == null) {
+                toast("Didn't catch that")
+                backToIdle()
+            } else {
+                sendAudio(audio)
+            }
         }
-        sendAudio(wav)
     }
 
-    private fun sendAudio(wav: ByteArray) {
+    private fun sendAudio(wav: Audio) {
         setState(BubbleView.State.PROCESSING)
         val context = screenContext
         val pkg = targetPackage
@@ -402,6 +411,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     // ---------- Typing into the chat box ----------
 
     private fun insertText(text: String) {
+        prefs.count("messages")
         val node = target?.takeIf { it.refresh() && it.isEditable } ?: findFocusedEditable()
         if (node == null) {
             copyToClipboard(text)

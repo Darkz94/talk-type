@@ -38,63 +38,99 @@ class TextProcessor(context: Context) {
 
     private fun finish(text: String) = EmojiStyle.finish(text, prefs.avoidEmojis, prefs.skinTone)
 
-    suspend fun process(raw: String, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
+    suspend fun process(
+        raw: String,
+        context: String = "",
+        packageName: String = "",
+        fromWhisper: Boolean = false,
+    ): Result = withContext(Dispatchers.IO) {
         val tone = prefs.tone
         val emojis = emojiSettings(tone, packageName)
         val target = Languages.byCode(prefs.translateTo)
 
-        if (prefs.aiEnabled && prefs.apiKey.isNotBlank() && prefs.geminiBlocked) {
-            val until = Limits.localTime(prefs.geminiBlockedUntil)
-            return@withContext Result(
-                finish(offline(raw, tone, emojis.enabled, target)),
-                "Gemini's free limit is used up until $until – basic tidy-up only"
-            )
+        // Whisper's text is already punctuated. With Clean tone, no emojis and no translation
+        // there's nothing for an AI to add, so skip it: faster, and saves the free limit.
+        if (fromWhisper && tone == Tone.CLEAN && !emojis.enabled && target.mlKitCode.isEmpty()) {
+            return@withContext Result(finish(OfflineFormatter.clean(raw, tone)), null)
         }
+
+        val system = systemPrompt(tone, emojis, target, prefs.vocabulary, context)
+        var problem: String? = null
+
         if (prefs.aiEnabled && prefs.apiKey.isNotBlank()) {
-            try {
-                val out = withRetries(gemini = true) {
-                    stripWrapping(
-                        GeminiClient.generate(
-                            prefs.apiKey, prefs.model,
-                            systemPrompt(tone, emojis, target, prefs.vocabulary, context),
-                            raw
-                        )
-                    )
+            if (prefs.geminiBlocked) {
+                problem = "Gemini's free limit is used up until ${Limits.localTime(prefs.geminiBlockedUntil)}"
+            } else {
+                try {
+                    val out = withRetries(Service.GEMINI) {
+                        prefs.count("gemini")
+                        stripWrapping(GeminiClient.generate(prefs.apiKey, prefs.model, system, raw))
+                    }
+                    if (out.isBlank()) throw ApiException("empty response")
+                    return@withContext Result(finish(out), null)
+                } catch (e: Exception) {
+                    problem = "Gemini: ${e.message}"
                 }
-                if (out.isBlank()) throw ApiException("empty response")
-                return@withContext Result(finish(out), null)
-            } catch (e: Exception) {
-                val fallback = offline(raw, tone, emojis.enabled, target)
-                return@withContext Result(finish(fallback), "Offline tidy-up: ${e.message ?: "AI unavailable"}")
             }
         }
-        Result(finish(offline(raw, tone, emojis.enabled, target)), null)
+
+        // Backup: Groq's free AI model does the same clean-up with the key you already have.
+        if (prefs.aiEnabled && prefs.groqKey.isNotBlank() && !prefs.groqChatBlocked) {
+            try {
+                val out = withRetries(Service.GROQ_AI) {
+                    prefs.count("groq_ai")
+                    stripWrapping(GroqClient.chat(prefs.groqKey, system, raw))
+                }
+                if (out.isNotBlank()) return@withContext Result(finish(out), null)
+            } catch (e: Exception) {
+                problem = listOfNotNull(problem, "Groq AI: ${e.message}").joinToString(" | ")
+            }
+        }
+
+        val note = problem?.let { "Basic tidy-up only ($it)" }
+        Result(finish(offline(raw, tone, emojis.enabled, target)), note)
     }
 
     /** Whisper transcribes, then [process] applies tone/emojis/translation. Throws if Whisper fails. */
-    suspend fun processWhisper(wav: ByteArray, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
+    suspend fun processWhisper(audio: Audio, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.IO) {
         val language = prefs.speechLanguage.substringBefore('-').lowercase().takeIf { it.length == 2 }
-        val transcript = withRetries(gemini = false) {
-            GroqClient.transcribe(prefs.groqKey, wav, whisperPrompt(prefs.vocabulary, context), language)
+        val prompt = whisperPrompt(prefs.vocabulary, context)
+        val transcript = withAudioFallback(audio) { a ->
+            withRetries(Service.WHISPER) {
+                prefs.count("whisper")
+                GroqClient.transcribe(prefs.groqKey, a, prompt, language)
+            }
         }
         if (transcript.isBlank() || isWhisperHallucination(transcript)) return@withContext Result("", null)
-        process(transcript, context, packageName)
+        process(transcript, context, packageName, fromWhisper = true)
     }
 
     /** Gemini listens to the recording itself. Returns "" if there was no speech. Throws if it can't be done. */
-    suspend fun processAudio(wav: ByteArray, context: String = "", packageName: String = ""): String = withContext(Dispatchers.IO) {
+    suspend fun processAudio(audio: Audio, context: String = "", packageName: String = ""): String = withContext(Dispatchers.IO) {
         val tone = prefs.tone
         val system = systemPrompt(
             tone, emojiSettings(tone, packageName), Languages.byCode(prefs.translateTo), prefs.vocabulary, context
         ) + AUDIO_RULES
-        val out = withRetries(gemini = true) {
-            stripWrapping(GeminiClient.generateFromAudio(prefs.apiKey, prefs.model, system, AUDIO_INSTRUCTION, wav))
+        val out = withAudioFallback(audio) { a ->
+            withRetries(Service.GEMINI) {
+                prefs.count("gemini")
+                stripWrapping(GeminiClient.generateFromAudio(prefs.apiKey, prefs.model, system, AUDIO_INSTRUCTION, a))
+            }
         }
         if (out.equals(NO_SPEECH, ignoreCase = true)) "" else finish(out)
     }
 
-    /** Up to 3 tries with a short wait, except for errors a retry can't fix. */
-    private suspend fun <T> withRetries(gemini: Boolean, block: () -> T): T {
+    /** If the compressed audio is rejected (not a limit), send the plain WAV instead. */
+    private suspend fun <T> withAudioFallback(audio: Audio, call: suspend (Audio) -> T): T = try {
+        call(audio)
+    } catch (e: ApiException) {
+        if (audio.isCompressed && e.blockForMs == 0L && !e.retryable) call(audio.uncompressed()) else throw e
+    }
+
+    private enum class Service { GEMINI, WHISPER, GROQ_AI }
+
+    /** Up to 3 tries with a short wait, except for errors a retry can't fix. Remembers limits hit. */
+    private suspend fun <T> withRetries(service: Service, block: () -> T): T {
         var last: Exception? = null
         for (attempt in 0 until 3) {
             try {
@@ -103,7 +139,11 @@ class TextProcessor(context: Context) {
                 last = e
                 if (e.blockForMs > 0) {
                     val until = System.currentTimeMillis() + e.blockForMs
-                    if (gemini) prefs.geminiBlockedUntil = until else prefs.groqBlockedUntil = until
+                    when (service) {
+                        Service.GEMINI -> prefs.geminiBlockedUntil = until
+                        Service.WHISPER -> prefs.groqBlockedUntil = until
+                        Service.GROQ_AI -> prefs.groqChatBlockedUntil = until
+                    }
                 }
                 if (!e.retryable) throw e
             } catch (e: Exception) {

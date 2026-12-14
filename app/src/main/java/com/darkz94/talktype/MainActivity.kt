@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private var micGranted by mutableStateOf(false)
     private var serviceOn by mutableStateOf(false)
     private var btGranted by mutableStateOf(true)
+    private var resumeTick by mutableStateOf(0)
 
     private val micLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { micGranted = it }
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                     micGranted = micGranted,
                     serviceOn = serviceOn,
                     btGranted = btGranted,
+                    resumeTick = resumeTick,
                     onGrantBt = {
                         if (Build.VERSION.SDK_INT >= 31) btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     },
@@ -102,6 +104,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         micGranted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         serviceOn = isServiceEnabled()
+        resumeTick++
         btGranted = Build.VERSION.SDK_INT < 31 ||
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     }
@@ -132,6 +135,7 @@ fun SettingsScreen(
     micGranted: Boolean,
     serviceOn: Boolean,
     btGranted: Boolean,
+    resumeTick: Int,
     onGrantBt: () -> Unit,
     onGrantMic: () -> Unit,
     onOpenAccessibility: () -> Unit,
@@ -160,6 +164,7 @@ fun SettingsScreen(
     var engine by remember { mutableStateOf(prefs.engine) }
     var earphoneMic by remember { mutableStateOf(prefs.useEarphoneMic) }
     var noiseReduction by remember { mutableStateOf(prefs.noiseReduction) }
+    var compressAudio by remember { mutableStateOf(prefs.compressAudio) }
     var vocabulary by remember { mutableStateOf(prefs.vocabulary) }
     var groqKey by remember { mutableStateOf(prefs.groqKey) }
     var screenContext by remember { mutableStateOf(prefs.screenContext) }
@@ -209,6 +214,16 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) { checkForUpdates(manual = false) }
+
+    // Pick up changes made from the bubble while the app was closed (e.g. words added).
+    LaunchedEffect(resumeTick) {
+        vocabulary = prefs.vocabulary
+        lastError = prefs.lastError
+    }
+    val usage = remember(resumeTick, keyCheck) {
+        "Today: ${prefs.usageToday("messages")} messages · Gemini ${prefs.usageToday("gemini")} · " +
+            "Whisper ${prefs.usageToday("whisper")} · Groq AI ${prefs.usageToday("groq_ai")} requests"
+    }
 
     Scaffold { padding ->
         Column(
@@ -447,6 +462,11 @@ fun SettingsScreen(
                     earphoneMic,
                 ) { earphoneMic = it; prefs.useEarphoneMic = it }
                 SwitchRow(
+                    "Compress audio",
+                    "Sends recordings about 10× smaller (faster, less data). Turn off only if sending keeps failing.",
+                    compressAudio,
+                ) { compressAudio = it; prefs.compressAudio = it }
+                SwitchRow(
                     "Noise reduction",
                     "Cleans up background noise and evens out your volume (Gemini mode)",
                     noiseReduction,
@@ -497,6 +517,8 @@ fun SettingsScreen(
             // ----- About -----
             // ----- Troubleshooting -----
             Section("Troubleshooting") {
+                Text(usage, style = MaterialTheme.typography.bodyMedium)
+                Hint("Free limits: Whisper about 2,000 a day. Gemini's daily limit depends on the model (Flash-Lite allows the most).")
                 if (lastError.isNotEmpty()) {
                     Text("Last problem: $lastError", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = { prefs.lastError = ""; lastError = "" }) { Text("Clear") }
@@ -606,10 +628,16 @@ private suspend fun checkKeys(prefs: Prefs): String = kotlinx.coroutines.withCon
     } else {
         lines += try {
             val silence = AudioRecorder({}, {}).wavOf(ByteArray(AudioRecorder.RATE * 2)) // 1 second
-            GroqClient.transcribe(prefs.groqKey, silence, "", "en")
+            GroqClient.transcribe(prefs.groqKey, Audio(silence, "audio/wav", "audio.wav", silence), "", "en")
             "Whisper (Groq): ✅ working"
         } catch (e: Exception) {
             "Whisper (Groq): ❌ ${e.message}"
+        }
+        lines += try {
+            GroqClient.chat(prefs.groqKey, "Reply with the single word OK.", "Test")
+            "Groq AI backup: ✅ working"
+        } catch (e: Exception) {
+            "Groq AI backup: ❌ ${e.message}"
         }
     }
     val engine = when (prefs.effectiveEngine) {

@@ -40,8 +40,12 @@ object GroqClient {
 
     const val MODEL = "whisper-large-v3"
 
+    /** Free text model used as a backup clean-up when Gemini's limit is used up. */
+    const val CHAT_MODEL = "openai/gpt-oss-120b"
+    private const val CHAT_MODEL_ALT = "llama-3.3-70b-versatile"
+
     /** Blocking – run off the main thread. [prompt] = spelling hints (names, words). */
-    fun transcribe(apiKey: String, wav: ByteArray, prompt: String, language: String?): String {
+    fun transcribe(apiKey: String, audio: Audio, prompt: String, language: String?): String {
         val boundary = "----TalkType${System.currentTimeMillis()}"
         val conn = URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
         try {
@@ -61,7 +65,7 @@ object GroqClient {
                 field("temperature", "0")
                 if (prompt.isNotBlank()) field("prompt", prompt)
                 if (!language.isNullOrBlank()) field("language", language)
-                writeFile(out, boundary, wav)
+                writeFile(out, boundary, audio)
                 out.write("--$boundary--\r\n".toByteArray())
             }
 
@@ -86,12 +90,59 @@ object GroqClient {
         }
     }
 
-    private fun writeFile(out: OutputStream, boundary: String, wav: ByteArray) {
+    /** Text clean-up with Groq's free chat model. Blocking – run off the main thread. */
+    fun chat(apiKey: String, system: String, user: String): String = try {
+        chatWith(apiKey, CHAT_MODEL, system, user)
+    } catch (e: ApiException) {
+        // If that model is ever retired, try the other one.
+        if (e.blockForMs == 0L && !e.retryable) chatWith(apiKey, CHAT_MODEL_ALT, system, user) else throw e
+    }
+
+    private fun chatWith(apiKey: String, model: String, system: String, user: String): String {
+        val conn = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.doOutput = true
+            conn.setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            val body = org.json.JSONObject()
+                .put("model", model)
+                .put("temperature", 0.3)
+                .put(
+                    "messages",
+                    org.json.JSONArray()
+                        .put(org.json.JSONObject().put("role", "system").put("content", system))
+                        .put(org.json.JSONObject().put("role", "user").put("content", user))
+                )
+            if (model.startsWith("openai/")) body.put("reasoning_effort", "low")
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                throw when (code) {
+                    429 -> ApiException("Groq AI limit reached", retryable = false,
+                        blockForMs = if (Limits.looksDaily(text)) 60 * 60_000L else 60_000L)
+                    400, 401, 403, 404 -> ApiException("Groq AI: ${errorMessage(text)}", retryable = false)
+                    else -> ApiException("Groq AI HTTP $code")
+                }
+            }
+            return JSONObject(text).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").optString("content").trim()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun writeFile(out: OutputStream, boundary: String, audio: Audio) {
         out.write(
-            ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n" +
-                "Content-Type: audio/wav\r\n\r\n").toByteArray()
+            ("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"${audio.fileName}\"\r\n" +
+                "Content-Type: ${audio.mime}\r\n\r\n").toByteArray()
         )
-        out.write(wav)
+        out.write(audio.bytes)
         out.write("\r\n".toByteArray())
     }
 

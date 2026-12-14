@@ -186,6 +186,36 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("mute_beeps", true)
         set(v) = sp.edit().putBoolean("mute_beeps", v).apply()
 
+    /** Send compressed audio (much smaller/faster). Turn off if a phone's encoder misbehaves. */
+    var compressAudio: Boolean
+        get() = sp.getBoolean("compress_audio", true)
+        set(v) = sp.edit().putBoolean("compress_audio", v).apply()
+
+    var groqChatBlockedUntil: Long
+        get() = sp.getLong("groq_chat_blocked_until", 0L)
+        set(v) = sp.edit().putLong("groq_chat_blocked_until", v).apply()
+
+    val groqChatBlocked: Boolean get() = System.currentTimeMillis() < groqChatBlockedUntil
+
+    // ---------- Today's usage ----------
+
+    private fun today(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    /** Adds one to today's counter [what] ("messages", "gemini", "whisper", "groq_ai"). */
+    fun count(what: String) {
+        val day = today()
+        if (sp.getString("usage_day", "") != day) {
+            sp.edit().putString("usage_day", day)
+                .putInt("usage_messages", 0).putInt("usage_gemini", 0)
+                .putInt("usage_whisper", 0).putInt("usage_groq_ai", 0).apply()
+        }
+        sp.edit().putInt("usage_$what", sp.getInt("usage_$what", 0) + 1).apply()
+    }
+
+    fun usageToday(what: String): Int =
+        if (sp.getString("usage_day", "") == today()) sp.getInt("usage_$what", 0) else 0
+
     /** The last thing that went wrong, shown in the app so it isn't missed. */
     var lastError: String
         get() = sp.getString("last_error", "") ?: ""

@@ -124,13 +124,13 @@ class AudioRecorder(
         return true
     }
 
-    /** Stops recording and returns the audio as WAV bytes. */
+    /** Stops recording and returns the raw 16-bit PCM (use [wavOf] to wrap it). */
     fun stop(): ByteArray {
         running = false
         thread?.join(2000)
         thread = null
         val data = synchronized(pcm) { pcm.toByteArray() }
-        return wavOf(data)
+        return data
     }
 
     fun cancel() {

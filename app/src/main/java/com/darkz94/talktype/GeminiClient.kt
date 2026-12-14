@@ -13,13 +13,13 @@ object GeminiClient {
     fun generate(apiKey: String, model: String, system: String, user: String): String =
         call(apiKey, model, system, JSONArray().put(JSONObject().put("text", user)), readTimeoutMs = 20_000)
 
-    /** Audio (WAV) + instruction in, text out. Blocking – run off the main thread. */
-    fun generateFromAudio(apiKey: String, model: String, system: String, instruction: String, wav: ByteArray): String {
+    /** Audio + instruction in, text out. Blocking – run off the main thread. */
+    fun generateFromAudio(apiKey: String, model: String, system: String, instruction: String, audio: Audio): String {
         val audioPart = JSONObject().put(
             "inlineData",
             JSONObject()
-                .put("mimeType", "audio/wav")
-                .put("data", Base64.encodeToString(wav, Base64.NO_WRAP))
+                .put("mimeType", audio.mime)
+                .put("data", Base64.encodeToString(audio.bytes, Base64.NO_WRAP))
         )
         val parts = JSONArray().put(audioPart).put(JSONObject().put("text", instruction))
         return call(apiKey, model, system, parts, readTimeoutMs = 90_000)
