@@ -334,7 +334,7 @@ fun SettingsScreen(
             }
 
             // ----- Tone -----
-            Section("Tone") {
+            Section("Tone", initiallyExpanded = true) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tone.entries.forEach { t ->
                         FilterChip(
@@ -477,7 +477,7 @@ fun SettingsScreen(
             }
 
             // ----- Speech -----
-            Section("Speech") {
+            Section("Speech", initiallyExpanded = true) {
                 Text("Who listens to you", style = MaterialTheme.typography.bodyLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
@@ -654,7 +654,10 @@ fun SettingsScreen(
 
 @Composable
 private fun Section(title: String, initiallyExpanded: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
+    val ctx = LocalContext.current
+    val store = remember { Prefs(ctx) }
+    val key = title.substringBefore(" –").lowercase()
+    var expanded by remember(key) { mutableStateOf(store.sectionOpen(key, initiallyExpanded)) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -662,7 +665,7 @@ private fun Section(title: String, initiallyExpanded: Boolean = false, content: 
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Open") }
+                TextButton(onClick = { expanded = !expanded; store.setSectionOpen(key, expanded) }) { Text(if (expanded) "Hide" else "Open") }
             }
             if (expanded) content()
         }

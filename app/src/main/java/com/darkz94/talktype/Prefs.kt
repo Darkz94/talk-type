@@ -66,6 +66,10 @@ class Prefs(context: Context) {
     fun isExcluded(pkg: String): Boolean = pkg.isNotBlank() &&
         excludedApps.split(',', '\n').any { it.trim().equals(pkg, ignoreCase = true) }
 
+    /** Remembers which settings sections you left open. */
+    fun sectionOpen(key: String, default: Boolean) = sp.getBoolean("section_$key", default)
+    fun setSectionOpen(key: String, open: Boolean) = sp.edit().putBoolean("section_$key", open).apply()
+
     var overlayEnabled: Boolean
         get() = sp.getBoolean("overlay_enabled", true)
         set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()

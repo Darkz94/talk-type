@@ -286,6 +286,14 @@ class SpeechController(private val context: Context, private val listener: Liste
                 }
 
                 // Busy, client error, disconnected, etc. – rebuild and carry on.
+                // 12 = language not supported, 13 = language pack not downloaded (Android 12+)
+                12, 13 -> fail(
+                    if (Prefs(context).preferOffline || Prefs(context).privateMode)
+                        "Your phone's offline speech pack isn't downloaded. Download it in your phone's speech settings, or turn off Private mode / Prefer offline."
+                    else
+                        "Your phone's speech service doesn't support this language. Check Speech language in TalkType."
+                )
+
                 else -> onHardError()
             }
         }

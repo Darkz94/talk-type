@@ -128,16 +128,31 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         true
     }
 
-    private fun findFocusedEditable(): AccessibilityNodeInfo? {
+    /** A text box TalkType may type into: editable, not a password field, not in an excluded app. */
+    private fun allowed(n: AccessibilityNodeInfo): Boolean =
+        n.isEditable && !n.isPassword && !prefs.isExcluded(n.packageName?.toString().orEmpty())
+
+    /**
+     * The focused text box, or null.
+     * Looks in the active window first, then every app window (the one with keyboard focus first),
+     * because while your finger is on the bubble Android can treat the bubble as the "active" window.
+     * A focused password field or excluded app gives null, so the bubble stays away from it.
+     */
+    private fun findFocusedEditable(): AccessibilityNodeInfo? = focusedInput()?.takeIf { allowed(it) }
+
+    /** True when the focused box is one TalkType must not touch (password field / excluded app). */
+    private fun focusIsBlocked(): Boolean = focusedInput()?.let { it.isEditable && !allowed(it) } ?: false
+
+    private fun focusedInput(): AccessibilityNodeInfo? {
         try {
-            val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null) return focused.takeIf {
-                it.isEditable && !it.isPassword && !prefs.isExcluded(it.packageName?.toString().orEmpty())
-            }
-            for (w in windows) {
-                if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION || !(w.isActive || w.isFocused)) continue
+            rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?.takeIf { it.isEditable }?.let { return it }
+            val appWindows = windows
+                .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .sortedByDescending { (if (it.isFocused) 2 else 0) + (if (it.isActive) 1 else 0) }
+            for (w in appWindows) {
                 val f = w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: continue
-                if (f.isEditable && !f.isPassword && !prefs.isExcluded(f.packageName?.toString().orEmpty())) return f
+                if (f.isEditable) return f
             }
         } catch (_: Exception) {
         }
@@ -320,12 +335,14 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             return
         }
         // Remember the text box now, in case focus moves while we work.
-        val destination = findFocusedEditable()
-        if (destination == null) {
-            toast("Open an allowed text field first")
+        if (focusIsBlocked()) {
+            toast("TalkType is off in this text box (password field or excluded app)")
             updateFromFocus()
             return
         }
+        // Use the focused box; if Android can't report it right now, keep the one the bubble appeared for.
+        val destination = findFocusedEditable() ?: target?.takeIf { it.refresh() && allowed(it) }
+        if (destination == null) toast("Couldn't find the text box – your message will be copied instead")
         target = destination
         handler.removeCallbacks(hideUndo); hideUndo.run()
         handler.removeCallbacks(hidePicker); hidePicker.run()
@@ -469,7 +486,17 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private fun insertText(text: String) {
         prefs.count("messages")
         val focused = findFocusedEditable()
-        val node = target?.takeIf { it.refresh() && it.isEditable && !it.isPassword && it == focused && !prefs.isExcluded(it.packageName?.toString().orEmpty()) }
+        val original = target
+        val node: AccessibilityNodeInfo? = if (original == null) {
+            focused // we never knew the box, so use whatever box you're in now
+        } else {
+            val still = original.takeIf { it.refresh() && allowed(it) }
+            when {
+                still == null -> null                       // the original box is gone (chat closed)
+                focused == null || focused == still -> still // same box, or focus briefly unreadable
+                else -> null                                 // you moved to a different box: don't type there
+            }
+        }
         if (node == null) {
             prefs.addHistory(text, "")
             oneOffTone = null
@@ -539,14 +566,19 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val li = lastInsert ?: return
         lastInsert = null
         handler.removeCallbacks(hideUndo); hideUndo.run()
-        val node = li.node.takeIf { it.refresh() && it == findFocusedEditable() && !it.isPassword }
+        val node = li.node.takeIf { it.refresh() && allowed(it) }
         if (node == null) {
             toast("Couldn't undo – the chat box is gone")
             return
         }
         val current = currentText(node)
+        val ins = li.inserted
+        val firstAt = if (ins.isNotEmpty()) current.indexOf(ins) else -1
         val restored = when {
             current == li.after -> li.before
+            // You typed a bit more after it: remove the dictated text only if it's there exactly once.
+            firstAt >= 0 && current.indexOf(ins, firstAt + 1) < 0 ->
+                current.removeRange(firstAt, firstAt + ins.length)
             else -> {
                 toast("The text changed, so it couldn't be undone")
                 return
