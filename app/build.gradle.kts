@@ -37,6 +37,8 @@ android {
 
     buildTypes {
         debug {
+            // Preview builds can be installed alongside the existing release.
+            applicationIdSuffix = ".preview"
             signingConfig = signingConfigs.getByName("talktype")
         }
         release {
