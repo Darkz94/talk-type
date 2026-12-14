@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
  */
 class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
 
+    private val appContext: Context = context.applicationContext
     private val prefs = Prefs(context)
 
     data class Result(val text: String, val note: String?)
@@ -103,6 +104,14 @@ class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
                 GroqClient.transcribe(prefs.groqKey, a, prompt, language)
             }
         }
+        if (transcript.isBlank() || isWhisperHallucination(transcript)) return@withContext Result("", null)
+        process(transcript, context, packageName, fromWhisper = true)
+    }
+
+    /** On-phone Whisper writes it down (nothing leaves the phone), then [process] tidies it. */
+    suspend fun processLocal(audio: Audio, context: String = "", packageName: String = ""): Result = withContext(Dispatchers.Default) {
+        val pcm = audio.wav.copyOfRange(44.coerceAtMost(audio.wav.size), audio.wav.size)
+        val transcript = LocalWhisper.transcribe(appContext, prefs, pcm, whisperPrompt(prefs.vocabulary, ""))
         if (transcript.isBlank() || isWhisperHallucination(transcript)) return@withContext Result("", null)
         process(transcript, context, packageName, fromWhisper = true)
     }

@@ -392,7 +392,10 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             val audio = kotlinx.coroutines.withContext(Dispatchers.Default) {
                 val trimmed = AudioTools.trimSilence(pcm)
                 if (trimmed.size < AudioRecorder.RATE * 2 * 3 / 10) null // under 0.3 s of speech
-                else AudioTools.prepare(trimmed, rec.wavOf(trimmed), cacheDir, prefs.compressAudio)
+                else AudioTools.prepare(
+                    trimmed, rec.wavOf(trimmed), cacheDir,
+                    compress = prefs.compressAudio && prefs.effectiveEngine != Prefs.ENGINE_LOCAL,
+                )
             }
             if (audio == null) {
                 toast("Didn't catch that")
@@ -410,7 +413,9 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         scope.launch {
             try {
                 val tp = TextProcessor(this@TalkTypeService, recordingTone)
-                val result: TextProcessor.Result = if (prefs.effectiveEngine == Prefs.ENGINE_WHISPER) {
+                val result: TextProcessor.Result = if (prefs.effectiveEngine == Prefs.ENGINE_LOCAL) {
+                    tp.processLocal(wav, context, pkg)
+                } else if (prefs.effectiveEngine == Prefs.ENGINE_WHISPER) {
                     try {
                         tp.processWhisper(wav, context, pkg)
                     } catch (e: Exception) {

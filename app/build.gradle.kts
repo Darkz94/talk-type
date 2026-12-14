@@ -20,7 +20,8 @@ android {
 
         // Real phones only – keeps the download small.
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            // 64-bit phones only (every phone from roughly 2017 on); needed for on-phone Whisper speed.
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
@@ -54,6 +55,14 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // On-phone Whisper (whisper.cpp), built from source.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

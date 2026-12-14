@@ -45,6 +45,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -178,6 +179,9 @@ fun SettingsScreen(
     var screenContext by remember { mutableStateOf(prefs.screenContext) }
     var privateMode by remember { mutableStateOf(prefs.privateMode) }
     var offlineStatus by remember { mutableStateOf("") }
+    val localStatus by LocalWhisper.status.collectAsState()
+    var localModel by remember { mutableStateOf(prefs.localModel) }
+    var localTick by remember { mutableStateOf(0) }
     var historyEnabled by remember { mutableStateOf(prefs.historyEnabled) }
     var excludedApps by remember { mutableStateOf(prefs.excludedApps) }
     var aiStatus by remember { mutableStateOf("") }
@@ -256,7 +260,7 @@ fun SettingsScreen(
 
             Section(if (micGranted && serviceOn) "TalkType is ready" else "Finish setting up", initiallyExpanded = true) {
                 Hint(if (micGranted && serviceOn) "Open a text box and tap the microphone bubble to dictate." else "Allow the microphone and turn on the accessibility service below.")
-                Text("Speech: ${if (privateMode) "Phone (offline requested)" else when (prefs.effectiveEngine) { Prefs.ENGINE_WHISPER -> "Groq Whisper"; Prefs.ENGINE_GEMINI -> "Gemini"; else -> "Phone speech" }}  ·  Tone: ${tone.label}", style = MaterialTheme.typography.bodyMedium)
+                Text("Speech: ${(if (privateMode) "🔒 " else "") + when (prefs.effectiveEngine) { Prefs.ENGINE_WHISPER -> "Groq Whisper"; Prefs.ENGINE_GEMINI -> "Gemini"; Prefs.ENGINE_LOCAL -> "On-phone Whisper"; else -> "Phone speech" }}  ·  Tone: ${tone.label}", style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("Try TalkType here") }, minLines = 2, modifier = Modifier.fillMaxWidth())
             }
 
@@ -290,7 +294,33 @@ fun SettingsScreen(
                 SwitchRow("Private mode", "Nothing is sent online: no Whisper/Gemini/Groq, no screen context, no history. Listening happens on your phone, so it needs one of the offline options below.", privateMode) {
                     privateMode = it; prefs.privateMode = it
                 }
-                Text("Phone's offline speech pack", style = MaterialTheme.typography.bodyLarge)
+                Text("On-phone Whisper (best for private mode)", style = MaterialTheme.typography.bodyLarge)
+                Hint("Downloads a speech model once. After that, listening happens entirely on your phone. Private mode uses it automatically.")
+                LocalWhisper.MODELS.forEach { m ->
+                    val have = remember(localTick, localStatus) { LocalWhisper.isDownloaded(context, m) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${m.label} · ${m.sizeMb} MB" + if (have && localModel == m.id) "  ✓ in use" else if (have) "  ✓" else "",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Hint(m.note)
+                        }
+                        if (have) {
+                            if (localModel != m.id) TextButton(onClick = { prefs.localModel = m.id; localModel = m.id }) { Text("Use") }
+                            TextButton(onClick = { LocalWhisper.delete(context, m); localTick++ }) { Text("Delete") }
+                        } else {
+                            TextButton(
+                                onClick = { LocalWhisper.download(context, m, prefs); localModel = m.id },
+                                enabled = !LocalWhisper.isDownloading,
+                            ) { Text("Download") }
+                        }
+                    }
+                }
+                if (localStatus.isNotEmpty()) Hint(localStatus)
+                Hint("Keep TalkType open on Wi-Fi while it downloads.")
+
+                Text("Phone's offline speech pack (backup)", style = MaterialTheme.typography.bodyLarge)
                 if (offlineStatus.isNotEmpty()) Hint(offlineStatus)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
@@ -496,6 +526,7 @@ fun SettingsScreen(
                     listOf(
                         Prefs.ENGINE_WHISPER to "Whisper (best)",
                         Prefs.ENGINE_GEMINI to "Gemini",
+                        Prefs.ENGINE_LOCAL to "On-phone (private)",
                         Prefs.ENGINE_PHONE to "Phone speech",
                     ).forEach { (id, label) ->
                         FilterChip(
@@ -514,6 +545,9 @@ fun SettingsScreen(
                             hasGemini -> "Whisper writes down every word, then Gemini fixes grammar and applies your tone. Closest to Wispr Flow."
                             else -> "Whisper writes down every word. Add a Gemini key too for tone, emojis and smarter clean-up."
                         }
+                        Prefs.ENGINE_LOCAL ->
+                            if (LocalWhisper.ready(context, prefs) != null) "Whisper runs on your phone: no internet, no keys, no limits. Takes a few seconds per message."
+                            else "Download an on-phone Whisper model under Privacy first. Until then the phone's speech is used."
                         Prefs.ENGINE_GEMINI ->
                             if (hasGemini) "Gemini listens and writes the message in one step. Needs internet."
                             else "Needs AI rewrite on and a Gemini key (above). Until then the phone's speech is used."

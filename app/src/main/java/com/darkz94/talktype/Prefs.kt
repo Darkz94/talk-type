@@ -46,6 +46,7 @@ object Languages {
 }
 
 class Prefs(context: Context) {
+    private val appContext: Context = context.applicationContext
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("talktype", Context.MODE_PRIVATE)
 
@@ -59,6 +60,11 @@ class Prefs(context: Context) {
     var offlineLanguage: String
         get() = sp.getString("offline_language", "") ?: ""
         set(v) = sp.edit().putString("offline_language", v).apply()
+
+    /** Which on-phone Whisper model to use (tiny / base / small). */
+    var localModel: String
+        get() = sp.getString("local_model", "base") ?: "base"
+        set(v) = sp.edit().putString("local_model", v).apply()
 
     var historyEnabled: Boolean
         get() = sp.getBoolean("history_enabled", true)
@@ -157,7 +163,10 @@ class Prefs(context: Context) {
     /** The engine that will actually be used, given which keys are filled in. */
     val effectiveEngine: String
         get() {
-            if (privateMode) return ENGINE_PHONE
+            val localOk = LocalWhisper.ready(appContext, this) != null
+            // Private mode: only ever listen on the phone (on-phone Whisper if downloaded).
+            if (privateMode) return if (localOk) ENGINE_LOCAL else ENGINE_PHONE
+            if (engine == ENGINE_LOCAL) return if (localOk) ENGINE_LOCAL else ENGINE_PHONE
             val whisperOk = groqKey.isNotBlank() && !groqBlocked
             val geminiOk = canGeminiAudio && !geminiBlocked
             return when {
@@ -328,6 +337,7 @@ class Prefs(context: Context) {
         const val ENGINE_GEMINI = "gemini"
         const val ENGINE_PHONE = "phone"
         const val ENGINE_WHISPER = "whisper"
+        const val ENGINE_LOCAL = "local"
         const val MODEL_ACCURATE = "gemini-3.5-flash"
     }
 }
