@@ -177,6 +177,7 @@ fun SettingsScreen(
     var groqKey by remember { mutableStateOf(prefs.groqKey) }
     var screenContext by remember { mutableStateOf(prefs.screenContext) }
     var privateMode by remember { mutableStateOf(prefs.privateMode) }
+    var offlineStatus by remember { mutableStateOf("") }
     var historyEnabled by remember { mutableStateOf(prefs.historyEnabled) }
     var excludedApps by remember { mutableStateOf(prefs.excludedApps) }
     var aiStatus by remember { mutableStateOf("") }
@@ -286,8 +287,20 @@ fun SettingsScreen(
             }
 
             Section("Privacy", initiallyExpanded = false) {
-                SwitchRow("Private mode", "Turns off TalkType cloud processing, screen context and history for new messages. Phone speech is asked to work offline, but the phone's speech service may still use the internet.", privateMode) {
+                SwitchRow("Private mode", "Nothing is sent online: no Whisper/Gemini/Groq, no screen context, no history. Listening happens on your phone, so it needs one of the offline options below.", privateMode) {
                     privateMode = it; prefs.privateMode = it
+                }
+                Text("Phone's offline speech pack", style = MaterialTheme.typography.bodyLarge)
+                if (offlineStatus.isNotEmpty()) Hint(offlineStatus)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        offlineStatus = "Checking…"
+                        OfflineSpeech.checkStatus(context, prefs) { offlineStatus = it }
+                    }) { Text("Check") }
+                    Button(onClick = {
+                        offlineStatus = "Starting download…"
+                        OfflineSpeech.download(context, prefs) { offlineStatus = it }
+                    }) { Text("Download") }
                 }
                 SwitchRow("Use screen context", "When online processing is enabled, visible text from the current app may be sent to the provider. Off during private mode.", screenContext) {
                     screenContext = it; prefs.screenContext = it

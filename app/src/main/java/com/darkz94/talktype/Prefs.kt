@@ -55,6 +55,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("private_mode", false)
         set(v) = sp.edit().putBoolean("private_mode", v).apply()
 
+    /** Language tag of the phone's downloaded offline speech pack (e.g. en-GB). */
+    var offlineLanguage: String
+        get() = sp.getString("offline_language", "") ?: ""
+        set(v) = sp.edit().putString("offline_language", v).apply()
+
     var historyEnabled: Boolean
         get() = sp.getBoolean("history_enabled", true)
         set(v) = sp.edit().putBoolean("history_enabled", v).apply()

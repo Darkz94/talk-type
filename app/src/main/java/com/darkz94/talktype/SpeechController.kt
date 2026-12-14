@@ -169,11 +169,17 @@ class SpeechController(private val context: Context, private val listener: Liste
 
     // ---------- Recognition ----------
 
+    /** Private mode / Prefer offline: use the phone's on-device recogniser when it has one. */
+    private fun useOnDevice(): Boolean {
+        val prefs = Prefs(context)
+        return (prefs.privateMode || prefs.preferOffline) && OfflineSpeech.available(context)
+    }
+
     private fun buildIntent(): Intent {
         val prefs = Prefs(context)
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.speechLanguage)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (useOnDevice()) OfflineSpeech.language(prefs) else prefs.speechLanguage)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, prefs.preferOffline || prefs.privateMode)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
@@ -196,7 +202,11 @@ class SpeechController(private val context: Context, private val listener: Liste
     private fun listenOnce() {
         if (!active || stopping) return
         if (recognizer == null) {
-            val r = SpeechRecognizer.createSpeechRecognizer(context)
+            val r = if (useOnDevice() && Build.VERSION.SDK_INT >= 31) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
             r.setRecognitionListener(callbacks)
             recognizer = r
         }
