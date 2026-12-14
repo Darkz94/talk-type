@@ -197,6 +197,65 @@ class Prefs(context: Context) {
 
     val groqChatBlocked: Boolean get() = System.currentTimeMillis() < groqChatBlockedUntil
 
+    // ---------- Tone per app ----------
+
+    fun appTones(): Map<String, Tone> {
+        val json = try { org.json.JSONObject(sp.getString("app_tones", "{}") ?: "{}") } catch (e: Exception) { org.json.JSONObject() }
+        val out = linkedMapOf<String, Tone>()
+        json.keys().forEach { pkg -> Tone.entries.firstOrNull { it.name == json.optString(pkg) }?.let { out[pkg] = it } }
+        return out
+    }
+
+    fun appTone(pkg: String): Tone? = if (pkg.isEmpty()) null else appTones()[pkg]
+
+    /** Set (or clear, with null) the tone used automatically in one app. */
+    fun setAppTone(pkg: String, tone: Tone?) {
+        if (pkg.isEmpty()) return
+        val json = org.json.JSONObject()
+        appTones().forEach { (k, v) -> if (k != pkg) json.put(k, v.name) }
+        if (tone != null) json.put(pkg, tone.name)
+        sp.edit().putString("app_tones", json.toString()).apply()
+    }
+
+    // ---------- History ----------
+
+    data class HistoryItem(val time: Long, val app: String, val text: String)
+
+    fun history(): List<HistoryItem> = try {
+        val arr = org.json.JSONArray(sp.getString("history", "[]") ?: "[]")
+        (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            HistoryItem(o.optLong("t"), o.optString("app"), o.optString("text"))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun addHistory(text: String, app: String) {
+        val items = listOf(HistoryItem(System.currentTimeMillis(), app, text)) + history()
+        val arr = org.json.JSONArray()
+        items.take(20).forEach { arr.put(org.json.JSONObject().put("t", it.time).put("app", it.app).put("text", it.text)) }
+        sp.edit().putString("history", arr.toString()).apply()
+    }
+
+    fun clearHistory() = sp.edit().putString("history", "[]").apply()
+
+    // ---------- Bubble look ----------
+
+    /** 0 = small, 1 = medium, 2 = large. */
+    var bubbleSize: Int
+        get() = sp.getInt("bubble_size", 1)
+        set(v) = sp.edit().putInt("bubble_size", v).apply()
+
+    /** How solid the bubble is while waiting, in percent (100, 75 or 50). */
+    var bubbleOpacity: Int
+        get() = sp.getInt("bubble_opacity", 100)
+        set(v) = sp.edit().putInt("bubble_opacity", v).apply()
+
+    var snapToEdge: Boolean
+        get() = sp.getBoolean("snap_to_edge", true)
+        set(v) = sp.edit().putBoolean("snap_to_edge", v).apply()
+
     // ---------- Today's usage ----------
 
     private fun today(): String =

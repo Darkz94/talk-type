@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
  *  - [process]:        text from the phone's recogniser → Gemini tidy-up, or offline clean-up.
  * [context] is optional screen context (app + visible text) used for spelling and style.
  */
-class TextProcessor(context: Context) {
+class TextProcessor(context: Context, private val toneOverride: Tone? = null) {
 
     private val prefs = Prefs(context)
 
@@ -44,7 +44,7 @@ class TextProcessor(context: Context) {
         packageName: String = "",
         fromWhisper: Boolean = false,
     ): Result = withContext(Dispatchers.IO) {
-        val tone = prefs.tone
+        val tone = toneOverride ?: prefs.tone
         val emojis = emojiSettings(tone, packageName)
         val target = Languages.byCode(prefs.translateTo)
 
@@ -107,7 +107,7 @@ class TextProcessor(context: Context) {
 
     /** Gemini listens to the recording itself. Returns "" if there was no speech. Throws if it can't be done. */
     suspend fun processAudio(audio: Audio, context: String = "", packageName: String = ""): String = withContext(Dispatchers.IO) {
-        val tone = prefs.tone
+        val tone = toneOverride ?: prefs.tone
         val system = systemPrompt(
             tone, emojiSettings(tone, packageName), Languages.byCode(prefs.translateTo), prefs.vocabulary, context
         ) + AUDIO_RULES

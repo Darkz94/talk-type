@@ -29,6 +29,20 @@ class BubbleView(context: Context) : View(context) {
             invalidate()
         }
 
+    /** Short label shown in a small dot (e.g. the tone for the next message). */
+    var badge: String? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF6C4CE0.toInt()
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+
     private var dotsPhase = 0
     private val dotsTick = object : Runnable {
         override fun run() {
@@ -67,6 +81,18 @@ class BubbleView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        drawBody(canvas)
+        val b = badge ?: return
+        val outer = min(width, height) / 2f
+        val br = outer * 0.34f
+        val bx = width - br
+        val by = br
+        canvas.drawCircle(bx, by, br, badgeFill)
+        badgeText.textSize = br * 1.05f
+        canvas.drawText(b, bx, by - (badgeText.descent() + badgeText.ascent()) / 2, badgeText)
+    }
+
+    private fun drawBody(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val outer = min(width, height) / 2f

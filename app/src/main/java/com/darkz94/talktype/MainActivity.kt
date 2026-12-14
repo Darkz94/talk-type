@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -28,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -165,6 +168,11 @@ fun SettingsScreen(
     var earphoneMic by remember { mutableStateOf(prefs.useEarphoneMic) }
     var noiseReduction by remember { mutableStateOf(prefs.noiseReduction) }
     var compressAudio by remember { mutableStateOf(prefs.compressAudio) }
+    var bubbleSize by remember { mutableStateOf(prefs.bubbleSize) }
+    var bubbleOpacity by remember { mutableStateOf(prefs.bubbleOpacity) }
+    var snapToEdge by remember { mutableStateOf(prefs.snapToEdge) }
+    var appTones by remember { mutableStateOf(prefs.appTones()) }
+    var history by remember { mutableStateOf(prefs.history()) }
     var vocabulary by remember { mutableStateOf(prefs.vocabulary) }
     var groqKey by remember { mutableStateOf(prefs.groqKey) }
     var screenContext by remember { mutableStateOf(prefs.screenContext) }
@@ -219,6 +227,8 @@ fun SettingsScreen(
     LaunchedEffect(resumeTick) {
         vocabulary = prefs.vocabulary
         lastError = prefs.lastError
+        appTones = prefs.appTones()
+        history = prefs.history()
     }
     val usage = remember(resumeTick, keyCheck) {
         "Today: ${prefs.usageToday("messages")} messages · Gemini ${prefs.usageToday("gemini")} · " +
@@ -274,7 +284,27 @@ fun SettingsScreen(
                 SwitchRow("Only when the keyboard is open", "Hides the bubble until you start typing", onlyWithKeyboard) {
                     onlyWithKeyboard = it; prefs.onlyWithKeyboard = it
                 }
-                Hint("Drag the bubble to move it. Purple = ready, red = listening, amber = working, orange = tap to retry (hold to discard).")
+                Text("Size", style = MaterialTheme.typography.bodyLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Small", "Medium", "Large").forEachIndexed { i, label ->
+                        FilterChip(selected = bubbleSize == i, onClick = { bubbleSize = i; prefs.bubbleSize = i }, label = { Text(label) })
+                    }
+                }
+                Text("See-through while waiting", style = MaterialTheme.typography.bodyLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(100 to "Solid", 75 to "75%", 50 to "50%").forEach { (v, label) ->
+                        FilterChip(selected = bubbleOpacity == v, onClick = { bubbleOpacity = v; prefs.bubbleOpacity = v }, label = { Text(label) })
+                    }
+                }
+                SwitchRow("Snap to the screen edge", "After you drag it, the bubble tucks against the nearest side", snapToEdge) {
+                    snapToEdge = it; prefs.snapToEdge = it
+                }
+                Hint("Size changes apply the next time the bubble appears.")
+                Hint(
+                    "Tap = record / stop. Hold = quick tone menu (or, with a word selected, save it to My words). " +
+                        "After a message is typed in, an Undo button shows for a few seconds."
+                )
+                Hint("Purple = ready, red = listening, amber = working, orange = tap to retry (hold to discard). A small label on the bubble shows a tone different from your main one.")
             }
 
             // ----- Tone -----
@@ -324,6 +354,20 @@ fun SettingsScreen(
                         "More emojis if the other person uses lots, fewer if they don't (needs screen context)",
                         matchChat,
                     ) { matchChat = it; prefs.matchChatEmojis = it }
+                }
+            }
+
+            // ----- Tone per app -----
+            Section("Tone per app") {
+                Hint("Pick a tone that's used automatically in each app. You can also set it from the bubble: hold it → 📌 Always in this app.")
+                val pinned = appTones
+                val rows = (KNOWN_APPS + pinned.keys.filter { k -> KNOWN_APPS.none { it.second == k } }
+                    .map { ScreenContext.appName(context, it) to it })
+                rows.forEach { (name, pkg) ->
+                    AppToneRow(name, pinned[pkg]) { t ->
+                        prefs.setAppTone(pkg, t)
+                        appTones = prefs.appTones()
+                    }
                 }
             }
 
@@ -515,6 +559,36 @@ fun SettingsScreen(
             }
 
             // ----- About -----
+            // ----- History -----
+            Section("History") {
+                if (history.isEmpty()) {
+                    Hint("Your last 20 messages will show here, so you can copy one again.")
+                } else {
+                    history.forEach { item ->
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    listOf(
+                                        java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.time)),
+                                        item.app,
+                                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = {
+                                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("TalkType", item.text))
+                                    android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                                }) { Text("Copy") }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { prefs.clearHistory(); history = emptyList() }) { Text("Clear history") }
+                }
+            }
+
             // ----- Troubleshooting -----
             Section("Troubleshooting") {
                 Text(usage, style = MaterialTheme.typography.bodyMedium)
@@ -647,4 +721,36 @@ private suspend fun checkKeys(prefs: Prefs): String = kotlinx.coroutines.withCon
     }
     lines += "Listening with: $engine"
     lines.joinToString("\n")
+}
+
+private val KNOWN_APPS = listOf(
+    "WhatsApp" to "com.whatsapp",
+    "WhatsApp Business" to "com.whatsapp.w4b",
+    "Gmail" to "com.google.android.gm",
+    "Outlook" to "com.microsoft.office.outlook",
+    "Teams" to "com.microsoft.teams",
+    "Telegram" to "org.telegram.messenger",
+    "Messages" to "com.google.android.apps.messaging",
+    "Samsung Messages" to "com.samsung.android.messaging",
+    "Instagram" to "com.instagram.android",
+    "Messenger" to "com.facebook.orca",
+    "Slack" to "com.Slack",
+    "LinkedIn" to "com.linkedin.android",
+)
+
+@Composable
+private fun AppToneRow(name: String, tone: Tone?, onChange: (Tone?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Box {
+            TextButton(onClick = { open = true }) { Text(tone?.label ?: "Main tone") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                DropdownMenuItem(text = { Text("Main tone") }, onClick = { open = false; onChange(null) })
+                Tone.entries.forEach { t ->
+                    DropdownMenuItem(text = { Text(t.label) }, onClick = { open = false; onChange(t) })
+                }
+            }
+        }
+    }
 }

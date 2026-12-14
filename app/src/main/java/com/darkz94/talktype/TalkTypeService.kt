@@ -21,6 +21,10 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.graphics.drawable.GradientDrawable
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +58,20 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private var screenContext: String = ""
     private var targetPackage: String = ""
 
+    // Tone picked from the bubble for the next message only, and the tone locked in for this recording.
+    private var oneOffTone: Tone? = null
+    private var recordingTone: Tone? = null
+
+    // Undo
+    private data class LastInsert(
+        val node: AccessibilityNodeInfo, val before: String, val after: String, val inserted: String, val cursor: Int,
+    )
+    private var lastInsert: LastInsert? = null
+    private var undoView: View? = null
+    private var pickerView: View? = null
+    private val hideUndo = Runnable { removeOverlay(undoView); undoView = null }
+    private val hidePicker = Runnable { removeOverlay(pickerView); pickerView = null }
+
     private val checkFocus = Runnable { updateFromFocus() }
 
     override fun onServiceConnected() {
@@ -77,6 +95,8 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         recorder?.cancel()
         if (::headset.isInitialized) headset.disable()
         hideBubble()
+        hideUndo.run()
+        hidePicker.run()
         scope.cancel()
         super.onDestroy()
     }
@@ -95,6 +115,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         if (node != null && keyboardOk) {
             target = node
             showBubble()
+            updateBadge()
         } else {
             target = null
             hideBubble()
@@ -128,7 +149,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     @SuppressLint("ClickableViewAccessibility")
     private fun showBubble() {
         if (bubble != null) return
-        val size = dp(60)
+        val size = dp(listOf(48, 60, 72)[prefs.bubbleSize.coerceIn(0, 2)])
         val dm = resources.displayMetrics
         val lp = WindowManager.LayoutParams(
             size, size,
@@ -147,6 +168,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
         val view = BubbleView(this)
         view.state = state
+        view.alpha = idleAlpha()
         view.contentDescription = "TalkType microphone"
 
         val slop = ViewConfiguration.get(this).scaledTouchSlop
@@ -182,6 +204,10 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
                 MotionEvent.ACTION_UP -> {
                     if (dragging) {
+                        if (prefs.snapToEdge) {
+                            lp.x = if (lp.x + size / 2 < dm.widthPixels / 2) 0 else (dm.widthPixels - size).coerceAtLeast(0)
+                            try { wm.updateViewLayout(view, lp) } catch (_: Exception) {}
+                        }
                         prefs.bubbleX = lp.x
                         prefs.bubbleY = lp.y
                     } else if (ev.eventTime - downAt > 600) {
@@ -204,6 +230,8 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     }
 
     private fun hideBubble() {
+        handler.removeCallbacks(hideUndo); hideUndo.run()
+        handler.removeCallbacks(hidePicker); hidePicker.run()
         val b = bubble ?: return
         try {
             wm.removeView(b)
@@ -216,6 +244,21 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
     private fun setState(s: BubbleView.State) {
         state = s
         bubble?.state = s
+        bubble?.alpha = if (s == BubbleView.State.IDLE) idleAlpha() else 1f
+    }
+
+    private fun idleAlpha() = prefs.bubbleOpacity.coerceIn(30, 100) / 100f
+
+    private fun currentPackage(): String =
+        target?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString().orEmpty()
+
+    /** Tone for the next message: one-off pick → this app's tone → the main setting. */
+    private fun effectiveTone(pkg: String = currentPackage()): Tone =
+        oneOffTone ?: prefs.appTone(pkg) ?: prefs.tone
+
+    private fun updateBadge() {
+        val t = effectiveTone()
+        bubble?.badge = if (t == prefs.tone && oneOffTone == null) null else t.label.take(2)
     }
 
     private fun buzz() {
@@ -262,7 +305,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
             buzz()
             toast(if (prefs.addWord(selected)) "Added \"$selected\" to My words" else "\"$selected\" is already in My words")
         } else {
-            toast("Select a word in the text box first, then hold the bubble to remember it")
+            showTonePicker()
         }
     }
 
@@ -276,8 +319,12 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         }
         // Remember the text box now, in case focus moves while we work.
         findFocusedEditable()?.let { target = it }
+        handler.removeCallbacks(hideUndo); hideUndo.run()
+        handler.removeCallbacks(hidePicker); hidePicker.run()
+        lastInsert = null
         screenContext = if (prefs.screenContext) ScreenContext.capture(this, target) else ""
-        targetPackage = target?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString().orEmpty()
+        targetPackage = currentPackage()
+        recordingTone = effectiveTone(targetPackage)
         buzz()
         setState(BubbleView.State.RECORDING)
         if (prefs.useEarphoneMic) headset.enable()
@@ -337,7 +384,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val pkg = targetPackage
         scope.launch {
             try {
-                val tp = TextProcessor(this@TalkTypeService)
+                val tp = TextProcessor(this@TalkTypeService, recordingTone)
                 val result: TextProcessor.Result = if (prefs.effectiveEngine == Prefs.ENGINE_WHISPER) {
                     try {
                         tp.processWhisper(wav, context, pkg)
@@ -389,7 +436,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         }
         setState(BubbleView.State.PROCESSING)
         scope.launch {
-            val result = TextProcessor(this@TalkTypeService).process(text, screenContext, targetPackage)
+            val result = TextProcessor(this@TalkTypeService, recordingTone).process(text, screenContext, targetPackage)
             insertText(result.text)
             result.note?.let { toast(it) }
             backToIdle()
@@ -404,6 +451,7 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
 
     private fun backToIdle() {
         setState(BubbleView.State.IDLE)
+        updateBadge()
         handler.removeCallbacks(checkFocus)
         handler.postDelayed(checkFocus, 300)
     }
@@ -414,6 +462,8 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         prefs.count("messages")
         val node = target?.takeIf { it.refresh() && it.isEditable } ?: findFocusedEditable()
         if (node == null) {
+            prefs.addHistory(text, "")
+            oneOffTone = null
             copyToClipboard(text)
             toast("Copied – paste it into your chat")
             return
@@ -436,7 +486,11 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
         }
+        oneOffTone = null // the one-off tone has been used
+        prefs.addHistory(text, ScreenContext.appName(this, node.packageName?.toString().orEmpty()))
         if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            lastInsert = LastInsert(node, existing, newText, insert, start)
+            showUndo()
             val cursor = before.length + insert.length
             node.performAction(
                 AccessibilityNodeInfo.ACTION_SET_SELECTION,
@@ -468,6 +522,194 @@ class TalkTypeService : AccessibilityService(), SpeechController.Listener {
         val cursorAtStart = node.textSelectionStart <= 0 && node.textSelectionEnd <= 0
         if (cursorAtStart && text.trim().lowercase() in PLACEHOLDERS) return ""
         return text
+    }
+
+    // ---------- Undo ----------
+
+    private fun undoLast() {
+        val li = lastInsert ?: return
+        lastInsert = null
+        handler.removeCallbacks(hideUndo); hideUndo.run()
+        val node = li.node.takeIf { it.refresh() } ?: findFocusedEditable()
+        if (node == null) {
+            toast("Couldn't undo – the chat box is gone")
+            return
+        }
+        val current = currentText(node)
+        val restored = when {
+            current == li.after -> li.before
+            li.inserted.isNotEmpty() && current.contains(li.inserted) -> current.replaceFirst(li.inserted, "")
+            li.inserted.trim().isNotEmpty() && current.contains(li.inserted.trim()) -> current.replaceFirst(li.inserted.trim(), "")
+            else -> {
+                toast("The text changed, so it couldn't be undone")
+                return
+            }
+        }
+        val ok = node.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, restored) }
+        )
+        if (ok) {
+            val c = li.cursor.coerceIn(0, restored.length)
+            node.performAction(
+                AccessibilityNodeInfo.ACTION_SET_SELECTION,
+                Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, c)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, c)
+                }
+            )
+            buzz()
+        } else {
+            toast("Couldn't undo in this app")
+        }
+    }
+
+    private fun showUndo() {
+        handler.removeCallbacks(hideUndo); hideUndo.run()
+        val bp = params ?: return
+        val pill = pill("↶  Undo", selected = false).apply { setOnClickListener { undoLast() } }
+        undoView = addBeside(pill, bp)
+        handler.postDelayed(hideUndo, 6000)
+    }
+
+    // ---------- Quick tone picker (hold the bubble) ----------
+
+    private fun showTonePicker() {
+        handler.removeCallbacks(hidePicker); hidePicker.run()
+        handler.removeCallbacks(hideUndo); hideUndo.run()
+        val bp = params ?: return
+        val pkg = currentPackage()
+        val app = ScreenContext.appName(this, pkg)
+        val current = effectiveTone(pkg)
+        var pinMode = false
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply { setColor(0xF0202124.toInt()); cornerRadius = dp(18).toFloat() }
+        }
+        val title = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 13f
+            text = "Tone for the next message"
+            setPadding(dp(4), 0, dp(4), dp(6))
+        }
+        col.addView(title)
+
+        val chips = mutableListOf<TextView>()
+        Tone.entries.chunked(3).forEach { rowTones ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowTones.forEach { t ->
+                val chip = pill(t.label, selected = t == current).apply {
+                    setOnClickListener {
+                        if (pinMode) {
+                            prefs.setAppTone(pkg, t)
+                            oneOffTone = null
+                            toast("${t.label} is now the tone for $app")
+                        } else {
+                            oneOffTone = t
+                            toast("Next message: ${t.label}")
+                        }
+                        updateBadge()
+                        handler.removeCallbacks(hidePicker); hidePicker.run()
+                    }
+                }
+                chips += chip
+                row.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            col.addView(row)
+        }
+
+        if (pkg.isNotEmpty()) {
+            val pin = pill("📌 Always in $app", selected = false)
+            pin.setOnClickListener {
+                pinMode = !pinMode
+                styleChip(pin, pinMode)
+                title.text = if (pinMode) "Pick the tone to always use in $app" else "Tone for the next message"
+            }
+            col.addView(pin, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(6), dp(3), dp(3)) })
+            if (prefs.appTone(pkg) != null) {
+                val reset = pill("Use my main tone in $app", selected = false)
+                reset.setOnClickListener {
+                    prefs.setAppTone(pkg, null)
+                    oneOffTone = null
+                    updateBadge()
+                    toast("$app now uses your main tone")
+                    handler.removeCallbacks(hidePicker); hidePicker.run()
+                }
+                col.addView(reset, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+        }
+
+        col.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                handler.removeCallbacks(hidePicker); hidePicker.run()
+            }
+            false
+        }
+        buzz()
+        pickerView = addAbove(col, bp)
+        handler.postDelayed(hidePicker, 10_000)
+    }
+
+    // ---------- Small overlay helpers ----------
+
+    private fun styleChip(tv: TextView, selected: Boolean) {
+        tv.background = GradientDrawable().apply {
+            setColor(if (selected) 0xFF6C4CE0.toInt() else 0xFF3C4043.toInt())
+            cornerRadius = dp(16).toFloat()
+        }
+    }
+
+    private fun pill(label: String, selected: Boolean): TextView = TextView(this).apply {
+        text = label
+        textSize = 15f
+        setTextColor(0xFFFFFFFF.toInt())
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        styleChip(this, selected)
+    }
+
+    private fun overlayParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    /** Places [v] next to the bubble, on whichever side has room. */
+    private fun addBeside(v: View, bp: WindowManager.LayoutParams): View? {
+        val dm = resources.displayMetrics
+        v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val w = v.measuredWidth
+        val h = v.measuredHeight
+        val lp = overlayParams().apply {
+            x = if (bp.x + bp.width / 2 > dm.widthPixels / 2) bp.x - w - dp(8) else bp.x + bp.width + dp(8)
+            x = x.coerceIn(0, (dm.widthPixels - w).coerceAtLeast(0))
+            y = bp.y + (bp.height - h) / 2
+        }
+        return try { wm.addView(v, lp); v } catch (e: Exception) { null }
+    }
+
+    /** Places [v] above the bubble (or below if there's no room). */
+    private fun addAbove(v: View, bp: WindowManager.LayoutParams): View? {
+        val dm = resources.displayMetrics
+        v.measure(
+            View.MeasureSpec.makeMeasureSpec(dm.widthPixels - dp(16), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.UNSPECIFIED
+        )
+        val w = v.measuredWidth
+        val h = v.measuredHeight
+        val lp = overlayParams().apply {
+            x = (bp.x + bp.width - w).coerceIn(dp(8), (dm.widthPixels - w - dp(8)).coerceAtLeast(dp(8)))
+            y = if (bp.y - h - dp(8) >= 0) bp.y - h - dp(8) else bp.y + bp.height + dp(8)
+        }
+        return try { wm.addView(v, lp); v } catch (e: Exception) { null }
+    }
+
+    private fun removeOverlay(v: View?) {
+        if (v == null) return
+        try { wm.removeView(v) } catch (_: Exception) {}
     }
 
     private fun copyToClipboard(text: String) {

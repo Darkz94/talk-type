@@ -36,7 +36,7 @@ object ScreenContext {
     fun shortHint(context: String, maxChars: Int = 300): String =
         context.substringAfter("most recent last):\n", "").takeLast(maxChars)
 
-    private fun appName(service: AccessibilityService, pkg: String): String = try {
+    fun appName(service: android.content.Context, pkg: String): String = try {
         val pm = service.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     } catch (e: Exception) {
