@@ -37,6 +37,8 @@ android {
 
     buildTypes {
         debug {
+            // Preview builds can be installed alongside the existing release.
+            applicationIdSuffix = ".preview"
             signingConfig = signingConfigs.getByName("talktype")
         }
         release {
@@ -68,6 +70,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
 
@@ -82,3 +85,4 @@ dependencies {
     // Free, offline translation (language packs download once, ~30 MB each)
     implementation("com.google.mlkit:translate:17.0.3")
 }
+

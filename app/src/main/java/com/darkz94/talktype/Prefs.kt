@@ -49,6 +49,23 @@ class Prefs(context: Context) {
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("talktype", Context.MODE_PRIVATE)
 
+    private val secrets = SecureKeys(context.applicationContext, sp)
+
+    var privateMode: Boolean
+        get() = sp.getBoolean("private_mode", false)
+        set(v) = sp.edit().putBoolean("private_mode", v).apply()
+
+    var historyEnabled: Boolean
+        get() = sp.getBoolean("history_enabled", true)
+        set(v) = sp.edit().putBoolean("history_enabled", v).apply()
+
+    var excludedApps: String
+        get() = sp.getString("excluded_apps", "") ?: ""
+        set(v) = sp.edit().putString("excluded_apps", v).apply()
+
+    fun isExcluded(pkg: String): Boolean = pkg.isNotBlank() &&
+        excludedApps.split(',', '\n').any { it.trim().equals(pkg, ignoreCase = true) }
+
     var overlayEnabled: Boolean
         get() = sp.getBoolean("overlay_enabled", true)
         set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()
@@ -93,8 +110,8 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("ai_enabled", v).apply()
 
     var apiKey: String
-        get() = sp.getString("api_key", "") ?: ""
-        set(v) = sp.edit().putString("api_key", v.trim()).apply()
+        get() = secrets.get("api_key")
+        set(v) = secrets.put("api_key", v.trim())
 
     var model: String
         get() = sp.getString("model", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
@@ -122,8 +139,8 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("engine", v).apply()
 
     var groqKey: String
-        get() = sp.getString("groq_key", "") ?: ""
-        set(v) = sp.edit().putString("groq_key", v.trim()).apply()
+        get() = secrets.get("groq_key")
+        set(v) = secrets.put("groq_key", v.trim())
 
     val canGeminiAudio: Boolean
         get() = aiEnabled && apiKey.isNotBlank()
@@ -131,6 +148,7 @@ class Prefs(context: Context) {
     /** The engine that will actually be used, given which keys are filled in. */
     val effectiveEngine: String
         get() {
+            if (privateMode) return ENGINE_PHONE
             val whisperOk = groqKey.isNotBlank() && !groqBlocked
             val geminiOk = canGeminiAudio && !geminiBlocked
             return when {
@@ -156,7 +174,7 @@ class Prefs(context: Context) {
 
     /** Send the app name and a little visible text along, so names are spelled right. */
     var screenContext: Boolean
-        get() = sp.getBoolean("screen_context", true)
+        get() = sp.getBoolean("screen_context", false)
         set(v) = sp.edit().putBoolean("screen_context", v).apply()
 
     /** Adds a word to My words (if it isn't there already). Returns false if it was already there. */
@@ -232,9 +250,17 @@ class Prefs(context: Context) {
     }
 
     fun addHistory(text: String, app: String) {
+        if (privateMode || !historyEnabled) return
         val items = listOf(HistoryItem(System.currentTimeMillis(), app, text)) + history()
         val arr = org.json.JSONArray()
         items.take(20).forEach { arr.put(org.json.JSONObject().put("t", it.time).put("app", it.app).put("text", it.text)) }
+        sp.edit().putString("history", arr.toString()).apply()
+    }
+
+    fun deleteHistory(time: Long, app: String, text: String) {
+        val arr = org.json.JSONArray()
+        history().filterNot { it.time == time && it.app == app && it.text == text }
+            .forEach { arr.put(org.json.JSONObject().put("t", it.time).put("app", it.app).put("text", it.text)) }
         sp.edit().putString("history", arr.toString()).apply()
     }
 
@@ -296,3 +322,4 @@ class Prefs(context: Context) {
         const val MODEL_ACCURATE = "gemini-3.5-flash"
     }
 }
+
